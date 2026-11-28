@@ -42,6 +42,11 @@ def log(msg: str) -> None:
     print(msg, file=sys.stderr)
 
 
+def to_min(hhmm: str) -> int:
+    h, m = str(hhmm).split(":")[:2]
+    return int(h) * 60 + int(m)
+
+
 def to_hm(m: int) -> str:
     return f"{m // 60:02d}:{m % 60:02d}"
 
@@ -477,16 +482,99 @@ def my_url(src: dict) -> str:
     return src.get("booking_url", "") if src.get("type") in ("twojtenis", "ptmates") else MY_RESERVATIONS_URL
 
 
-def plan_for_block(block: dict, bcfg: dict) -> tuple[int, int]:
-    length = block["end"] - block["start"]
-    dur = bcfg.get("prefer_minutes", 120) if length >= bcfg.get("prefer_minutes", 120) else bcfg.get("min_minutes", 90)
-    return block["start"], block["start"] + dur
+def segments_of(item: dict) -> list[dict]:
+    """Частини гри: [{court, start, end}]. Стара бронь без segments - одна частина."""
+    return item.get("segments") or [{"court": item["court"], "start": item["start"], "end": item["end"]}]
+
+
+def free_by_club(state: dict, step: int) -> dict[tuple[str, str], dict[str, set[int]]]:
+    """Вільні клітинки з останньої перевірки: (день, клуб) -> корт -> {хвилини початку}."""
+    out: dict[tuple[str, str], dict[str, set[int]]] = {}
+    for key in (state.get("free") or {}):
+        try:
+            day, hm, court = key.split("|", 2)
+        except ValueError:
+            continue
+        src = court.split(SEP, 1)[0]
+        out.setdefault((day, src), {}).setdefault(court, set()).add(int(hm[:2]) * 60 + int(hm[3:5]))
+    return out
+
+
+def plan_game(courts: dict[str, set[int]], day: str, cfg: dict, src_cfg: dict) -> dict | None:
+    """Найраніша гра у ваш час: 2 год (інакше 1.5), можна по черзі на різних кортах одного клубу.
+    Частини - щонайменше min_segment_minutes; у клубу з booking_unit_minutes=60 - цілі години;
+    у клубу з no_30min_gap не лишаємо на корті «вікно» рівно 30 хв до чи після своєї частини."""
+    alerts, bcfg = cfg["alerts"], cfg.get("booking") or {}
+    if date.fromisoformat(day).weekday() not in alerts["weekdays"]:
+        return None
+    step = cfg["slot_minutes"]
+    w_from, w_to = to_min(alerts["from"]), to_min(alerts["to"])
+    unit = int(src_cfg.get("booking_unit_minutes", step))
+    min_seg = int(bcfg.get("min_segment_minutes", 60))
+    no_gap = bool(src_cfg.get("no_30min_gap"))
+    durations = [bcfg.get("prefer_minutes", 120), bcfg.get("min_minutes", 90)]
+
+    def run(court: str, s: int, e: int) -> tuple[int, int]:
+        cells = courts[court]
+        rs, re_ = s, e
+        while rs - step in cells:
+            rs -= step
+        while re_ in cells:
+            re_ += step
+        return rs, re_
+
+    def ok(court: str, s: int, e: int) -> bool:
+        if e - s < min_seg or s % unit or e % unit:
+            return False
+        if any(t not in courts[court] for t in range(s, e, step)):
+            return False
+        if no_gap:
+            rs, re_ = run(court, s, e)
+            if s - rs == 30 or re_ - e == 30:
+                return False
+        return True
+
+    def search(cur: int, end: int, depth: int, prev: str | None) -> list | None:
+        if cur == end:
+            return []
+        if depth == 0:
+            return None
+        best = None
+        for court in sorted(courts, key=lambda c: (c != prev, c)):
+            if cur not in courts[court]:
+                continue
+            for length in range(end - cur, min_seg - 1, -unit):
+                if not ok(court, cur, cur + length):
+                    continue
+                rest = search(cur + length, end, depth - 1, court)
+                if rest is not None:
+                    cand = [{"court": court, "start": cur, "end": cur + length}] + rest
+                    if best is None or len(cand) < len(best):
+                        best = cand
+                    break
+        return best
+
+    for start in range(w_from, w_to, step):
+        for dur in durations:
+            if start + dur > w_to:
+                continue
+            segs = search(start, start + dur, int(bcfg.get("max_segments", 3)), None)
+            if segs:
+                return {"day": day, "start": start, "end": start + dur, "court": segs[0]["court"],
+                        "segments": segs}
+    return None
+
+
+def court_text(item: dict) -> str:
+    segs = segments_of(item)
+    if len(segs) == 1:
+        return segs[0]["court"].split(SEP, 1)[-1]
+    return " → ".join(f"{s['court'].split(SEP, 1)[-1]} {to_hm(s['start'])}–{to_hm(s['end'])}" for s in segs)
 
 
 def describe(item: dict, sources: dict) -> str:
     src = sources.get(item["src"], {})
-    court = item["court"].split(SEP, 1)[-1]
-    return (f"{src.get('name', item['src'])} · {court}\n"
+    return (f"{src.get('name', item['src'])} · {court_text(item)}\n"
             f"{fmt_day(item['day'])} {to_hm(item['start'])}–{to_hm(item['end'])}")
 
 
@@ -498,37 +586,50 @@ def cancel_deadline(item: dict, tz: ZoneInfo, hours: int) -> datetime:
 def do_book(item: dict, sources: dict, court_ids: dict, tz: ZoneInfo) -> tuple[bool, str]:
     """Повертає (успіх, текст)."""
     src = sources[item["src"]]
-    station = court_ids.get(item["court"])
-    if not station:
+    segs = segments_of(item)
+    if any(not court_ids.get(s["court"]) for s in segs):
         return False, "не знаю id корту (зачекайте наступної перевірки)"
-    start = datetime.fromisoformat(f"{item['day']}T{to_hm(item['start'])}").replace(tzinfo=tz)
-    end = datetime.fromisoformat(f"{item['day']}T{to_hm(item['end'] % (24 * 60))}").replace(tzinfo=tz)
-    if item["end"] >= 24 * 60:
-        end += timedelta(days=1)
     client = client_for(src)
+    uuids: list[str] = []
+    results: list[dict] = []
     try:
         client.login()
         if item["day"] in client.my_days():
             return False, f"на цей день у вас уже є бронь у {src.get('name', item['src'])}"
-        if isinstance(client, Twojtenis):
-            res = client.book(station, item["court"].split(SEP, 1)[-1], item["day"],
-                              f"{to_hm(item['start'])}:00", f"{to_hm(item['end'] % (24 * 60))}:00")
-        else:
-            res = client.book(station, start, end)
+        for s in segs:  # кожну частину гри бронюємо окремо
+            station = court_ids[s["court"]]
+            if isinstance(client, Twojtenis):
+                res = client.book(station, s["court"].split(SEP, 1)[-1], item["day"],
+                                  f"{to_hm(s['start'])}:00", f"{to_hm(s['end'] % (24 * 60))}:00")
+            else:
+                start = datetime.fromisoformat(f"{item['day']}T{to_hm(s['start'])}").replace(tzinfo=tz)
+                res = client.book(station, start, start + timedelta(minutes=s["end"] - s["start"]))
+            uuid = res.get("public_uuid") or res.get("uuid") or res.get("id")
+            if not uuid:
+                raise T4UError(f"незрозуміла відповідь сервера: {json.dumps(res, ensure_ascii=False)[:300]}")
+            uuids.append(str(uuid))
+            results.append(res)
     except T4UError as exc:
-        return False, str(exc)
-    uuid = res.get("public_uuid") or res.get("uuid") or res.get("id")
-    if not uuid:
-        return False, f"незрозуміла відповідь сервера: {json.dumps(res, ensure_ascii=False)[:300]}"
-    item["uuid"] = str(uuid)
-    item["cost"] = res.get("_cost")
+        for u in uuids:  # частину вже забронювали, а решту ні -> скасовуємо, щоб не лишилось пів гри
+            try:
+                client.cancel(u)
+            except T4UError as exc2:
+                log(f"не вдалося скасувати частину {u}: {exc2}")
+        part = f" (частину {len(uuids) + 1} з {len(segs)}; уже заброньоване скасовано)" if uuids else ""
+        return False, f"{exc}{part}"
+    item["uuid"] = uuids[0]
+    item["uuids"] = uuids
+    costs = [r.get("_cost") for r in results if r.get("_cost") is not None]
+    item["cost"] = sum(float(c) for c in costs) if costs else None
     item["status"] = "active"
-    if res.get("cancelUntil"):
-        item["cancel_until"] = str(res["cancelUntil"])
+    until = sorted(str(r["cancelUntil"]) for r in results if r.get("cancelUntil"))
+    if until:
+        item["cancel_until"] = until[0]
     extra = ""
-    status = str(res.get("status") or "")
-    if status and status.upper() not in ("CONFIRMED", "ACTIVE", "CREATED"):
-        extra = f"\nСтатус бронювання: {status} — перевірте в застосунку."
+    bad = [str(r.get("status")) for r in results
+           if r.get("status") and str(r.get("status")).upper() not in ("CONFIRMED", "ACTIVE", "CREATED")]
+    if bad:
+        extra = f"\nСтатус бронювання: {', '.join(bad)} — перевірте в застосунку."
     return True, extra
 
 
@@ -563,21 +664,23 @@ def verify_bookings(b: dict, sources: dict, now: datetime) -> None:
                 if needs_cash(it):
                     unpaid.add(uid)
         for x in mine:  # броні бота «до оплати» -> оплата готівкою
-            if x.get("uuid") in unpaid:
+            for u in x.get("uuids") or [x.get("uuid")]:
+                if u not in unpaid:
+                    continue
                 try:
-                    res = client.pay_cash(x["uuid"])
+                    res = client.pay_cash(u)
                     if isinstance(res, dict) and (res.get("payment") or {}).get("redirect_url"):
-                        log(f"pay_cash {x['uuid']}: клуб повернув онлайн-оплату")
+                        log(f"pay_cash {u}: клуб повернув онлайн-оплату")
                     else:
-                        log(f"pay_cash {x['uuid']}: готівка")
+                        log(f"pay_cash {u}: готівка")
                 except T4UError as exc:
-                    log(f"pay_cash {x['uuid']}: {exc}")
+                    log(f"pay_cash {u}: {exc}")
     except T4UError as exc:
         log(f"verify: {exc}")
         return
     b["verified_at"] = time.time()
     for x in mine:
-        if x.get("uuid") and x["uuid"] not in alive:
+        if x.get("uuid") and any(u not in alive for u in (x.get("uuids") or [x["uuid"]])):
             x["status"] = "gone"
             remove_calendar(x)
             tg_send(f"ℹ️ Бронь більше не активна (скасована клубом або вами), прибрав з календаря:\n"
@@ -626,13 +729,15 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
     b["failed"] = [k for k in b["failed"] if k[:10] >= today]
     b["bookings"] = [x for x in b["bookings"] if x["day"] >= (now.date() - timedelta(days=7)).isoformat()]
 
-    block_keys = {(x["day"], x["court"], x["start"]) for x in blocks}
+    step = cfg["slot_minutes"]
+    clubs = free_by_club(state, step)
     open_offer_days = set()
     for oid, o in b["offers"].items():
         if o.get("status") != "open":
             continue
-        still_free = any(bl["day"] == o["day"] and bl["court"] == o["court"]
-                         and bl["start"] <= o["start"] and bl["end"] >= o["end"] for bl in blocks)
+        courts = clubs.get((o["day"], o["src"]), {})
+        still_free = all(t in courts.get(s["court"], set())
+                         for s in segments_of(o) for t in range(s["start"], s["end"], step))
         if still_free:
             open_offer_days.add(o["day"])
         else:
@@ -640,18 +745,23 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
             tg_edit(o.get("msg"), "⌛ Слот уже зайняли:\n" + describe(o, sources))
 
     quiet = booked_days | open_offer_days | set(b["skipped_days"])
-    # кандидати: найраніший блок у кожен день
+    # кандидати: у кожен день найраніша гра серед дозволених клубів (можна з частин на різних кортах)
     by_day: dict[str, dict] = {}
-    for bl in sorted(blocks, key=lambda x: (x["day"], x["start"], x["court"])):
-        src = bl["court"].split(SEP, 1)[0]
-        if src not in allowed or bl["day"] in quiet or bl["day"] in by_day:
+    for (day, src), courts in sorted(clubs.items()):
+        if src not in allowed or day in quiet or day < today:
             continue
-        start, end = plan_for_block(bl, bcfg)
-        key = f"{bl['day']}|{start}|{bl['court']}"
-        if key in b["failed"]:
+        plan = plan_game(courts, day, cfg, sources.get(src) or {})
+        if not plan:
             continue
-        by_day[bl["day"]] = {"day": bl["day"], "start": start, "end": end, "court": bl["court"], "src": src,
-                             "key": key}
+        start_dt = datetime.fromisoformat(f"{day}T{to_hm(plan['start'])}").replace(tzinfo=tz)
+        if start_dt <= now:
+            continue
+        plan["src"] = src
+        plan["key"] = f"{day}|{plan['start']}|" + "+".join(s["court"] for s in plan["segments"])
+        if plan["key"] in b["failed"]:
+            continue
+        if day not in by_day or plan["start"] < by_day[day]["start"]:
+            by_day[day] = plan
 
     auto_hours = bcfg.get("auto_min_lead_hours", 30)
     max_auto = bcfg.get("max_active_auto", 3)
@@ -747,7 +857,8 @@ def handle_callback(cq: dict, state: dict, cfg: dict, tz: ZoneInfo) -> None:
         try:
             client = client_for(sources[x["src"]])
             client.login()
-            client.cancel(x["uuid"])
+            for u in x.get("uuids") or [x["uuid"]]:
+                client.cancel(u)
         except T4UError as exc:
             tg_send(f"⚠️ Не вдалося скасувати бронь\n{describe(x, sources)}\nПричина: {exc}\n"
                     f"Скасуйте в застосунку: {my_url(sources[x['src']])}")
@@ -1301,30 +1412,42 @@ def selftest() -> int:
     os.environ.setdefault("TWOJTENIS_LOGIN", "test")
     os.environ["PADEL_SELFTEST"] = "1"
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    cfg["booking"]["max_active_auto"] = 10
     tz = ZoneInfo(cfg["timezone"])
     now = datetime(2026, 11, 20, 12, 0, tzinfo=tz)  # пт
     sources = {s["short"]: s for s in cfg["sources"]}
+    H = 60
     blocks = [
-        {"day": "2026-11-21", "court": "Fame · Padel hala", "start": 18 * 60, "end": 20 * 60},     # 30 год -> авто
-        {"day": "2026-11-21", "court": "PadelHouse · Padel 1", "start": 19 * 60, "end": 21 * 60},  # той самий день, пізніше
-        {"day": "2026-11-20", "court": "Fame · Padel hala", "start": 20 * 60, "end": 21 * 60 + 30},  # 8 год -> питати
-        {"day": "2026-11-24", "court": "Błonia · Padel 1", "start": 18 * 60, "end": 20 * 60},      # twojtenis, авто
-        {"day": "2026-11-25", "court": "PadelHouse · Padel 2", "start": 20 * 60, "end": 23 * 60},  # авто, 2 год
+        {"day": "2026-11-23", "court": "Fame · Padel hala", "start": 18 * H, "end": 20 * H},       # пн, авто 2 год
+        {"day": "2026-11-23", "court": "PadelHouse · Padel 1", "start": 19 * H, "end": 21 * H},    # той самий день, пізніше
+        {"day": "2026-11-20", "court": "Fame · Padel hala", "start": 20 * H, "end": 21 * H + 30},  # 8 год -> питати, 1.5 год
+        {"day": "2026-11-24", "court": "Błonia · Padel 1", "start": 18 * H, "end": 20 * H},        # twojtenis, авто
+        {"day": "2026-11-25", "court": "PadelHouse · Padel 2", "start": 20 * H, "end": 23 * H},    # лише цілі години -> 20-22
+        {"day": "2026-11-26", "court": "Błonia · Padel 1", "start": 18 * H, "end": 19 * H},        # гра з двох кортів:
+        {"day": "2026-11-26", "court": "Błonia · Padel 2", "start": 19 * H, "end": 20 * H},        #   P1 18-19, P2 19-20
+        {"day": "2026-11-27", "court": "Błonia · Padel 3", "start": 20 * H + 30, "end": 23 * H},   # 2 год лишили б 30 хв -> 1.5
+        {"day": "2026-11-28", "court": "Fame · Padel hala", "start": 18 * H, "end": 21 * H},       # субота - не бронюємо
     ]
-    state: dict = {}
+    state: dict = {"free": {f"{bl['day']}|{to_hm(t)}|{bl['court']}": "x" for bl in blocks
+                            for t in range(bl["start"], bl["end"], 30)}}
     quiet = process(blocks, cfg, state, now, tz, sources, {})
-    assert [x["day"] for x in booked] == ["2026-11-21", "2026-11-24", "2026-11-25"], booked
-    assert booked[0]["court"].startswith("Fame") and booked[0]["end"] - booked[0]["start"] == 120
-    assert booked[1]["court"].startswith("Błonia")
-    assert booked[2]["start"] == 20 * 60 and booked[2]["end"] == 22 * 60
-    assert list(state["booking"]["offers"].values())[0]["end"] == 21 * 60 + 30  # блок 1.5 год -> 1.5 год
-    assert quiet == {"2026-11-20", "2026-11-21", "2026-11-24", "2026-11-25"}, quiet
+    got = {x["day"]: (x["start"], x["end"], [s["court"] for s in segments_of(x)]) for x in booked}
+    assert sorted(got) == ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"], got
+    assert got["2026-11-23"] == (18 * H, 20 * H, ["Fame · Padel hala"]), got
+    assert got["2026-11-24"][2] == ["Błonia · Padel 1"], got
+    assert got["2026-11-25"][:2] == (20 * H, 22 * H), got
+    assert got["2026-11-26"] == (18 * H, 20 * H, ["Błonia · Padel 1", "Błonia · Padel 2"]), got
+    assert got["2026-11-27"][:2] == (20 * H + 30, 22 * H), got  # як 03.12: 20:30-22:30 -> 20:30-22:00
+    offer = list(state["booking"]["offers"].values())[0]
+    assert (offer["day"], offer["end"]) == ("2026-11-20", 21 * H + 30), offer
+    assert quiet == {"2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"}, quiet
+    assert "Padel 1 18:00–19:00 → Padel 2 19:00–20:00" in describe(booked[3], sources)
     # повторний запуск нічого нового не робить
     n = len(sent)
     process(blocks, cfg, state, now, tz, sources, {})
-    assert len(sent) == n and len(booked) == 3
+    assert len(sent) == n and len(booked) == 5
     ics = make_ics(booked[0] | {"uuid": "abc"}, sources["Fame"], tz, "Ціна: 150 zł").decode("utf-8")
-    assert "DTSTART:20261121T170000Z" in ics and "DTEND:20261121T190000Z" in ics, ics  # 18:00 Варшава = 17:00 UTC
+    assert "DTSTART:20261123T170000Z" in ics and "DTEND:20261123T190000Z" in ics, ics  # 18:00 Варшава = 17:00 UTC
     assert "SUMMARY:Падел · Fame Sport Club · Padel hala" in ics and "TRIGGER:-PT2H" in ics, ics
     print("\n---\n".join(sent))
     print("selftest OK")
