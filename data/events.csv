@@ -8831,3 +8831,11 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-11-29T22:34:00+01:00,2026-11-29,22:30,Błonia · Padel 3,expired,0,11433
 2026-11-29T22:34:00+01:00,2026-11-29,22:30,Błonia · Padel 4,expired,0,11433
 2026-11-29T22:34:00+01:00,2026-11-29,22:30,Fame · Padel hala,expired,0,331
+2026-11-29T23:04:00+01:00,2026-11-29,23:00,PadelHouse · Padel 1 Noho,expired,0,5103
+2026-11-29T23:04:00+01:00,2026-11-29,23:00,PadelHouse · Padel 2 Oshee,expired,0,5103
+2026-11-29T23:04:00+01:00,2026-11-29,23:00,PadelHouse · Padel 3,expired,0,5103
+2026-11-29T23:04:00+01:00,2026-11-29,23:00,PadelHouse · Padel 4 Bozza,expired,0,5103
+2026-11-29T23:04:00+01:00,2026-11-29,23:30,PadelHouse · Padel 1 Noho,taken,26,5103
+2026-11-29T23:04:00+01:00,2026-11-29,23:30,PadelHouse · Padel 2 Oshee,taken,26,5103
+2026-11-29T23:04:00+01:00,2026-11-29,23:30,PadelHouse · Padel 3,taken,26,5103
+2026-11-29T23:04:00+01:00,2026-11-29,23:30,PadelHouse · Padel 4 Bozza,taken,26,5103
