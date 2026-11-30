@@ -366,12 +366,36 @@ class Twojtenis:
             path = urllib.parse.urlparse(url).path
             raise T4UError(f"HTTP {exc.code} {method} {path}: {msg}") from None
 
-    def login(self) -> None:
+    @staticmethod
+    def _token_file() -> Path:
+        # тимчасова папка запуску GitHub: поза репозиторієм, не комітиться, не потрапляє в кеш, зникає з запуском
+        import tempfile
+        return Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "padel_tt_token.json"
+
+    def login(self, fresh: bool = False) -> None:
+        """Вхід займає ~20-30 с (браузер), тож токен (діє 24 год) тримаємо в тимчасовому файлі запуску.
+        Перед опівніччю бот входить заздалегідь (tt-warm), щоб о 00:00 бронювати без затримки."""
         import tt_login
-        try:
-            self.token, _ = tt_login.get_token()
-        except tt_login.LoginError as exc:
-            raise T4UError(f"вхід у twojtenis: {exc}") from None
+        path = self._token_file()
+        cached = {}
+        if not fresh and path.exists():
+            try:
+                cached = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                cached = {}
+        if cached.get("token") and cached.get("exp", 0) - time.time() > 3600:
+            self.token = cached["token"]
+        else:
+            try:
+                self.token, exp = tt_login.get_token()
+            except tt_login.LoginError as exc:
+                raise T4UError(f"вхід у twojtenis: {exc}") from None
+            try:
+                path.write_text(json.dumps({"token": self.token, "exp": exp or time.time() + 23 * 3600}),
+                                encoding="utf-8")
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
         self.svc = self._req("GET", f"{self.api}/Clubs/{self.club}/technical-group")["serviceUrl"].rstrip("/")
 
     def my_bookings(self) -> list[dict]:
@@ -594,7 +618,14 @@ def do_book(item: dict, sources: dict, court_ids: dict, tz: ZoneInfo) -> tuple[b
     results: list[dict] = []
     try:
         client.login()
-        if item["day"] in client.my_days():
+        try:
+            my_days = client.my_days()
+        except T4UError as exc:
+            if "HTTP 401" not in str(exc) or not isinstance(client, Twojtenis):
+                raise
+            client.login(fresh=True)  # збережений токен уже не діє -> входимо заново
+            my_days = client.my_days()
+        if item["day"] in my_days:
             return False, f"на цей день у вас уже є бронь у {src.get('name', item['src'])}"
         for s in segs:  # кожну частину гри бронюємо окремо
             station = court_ids[s["court"]]
@@ -631,6 +662,12 @@ def do_book(item: dict, sources: dict, court_ids: dict, tz: ZoneInfo) -> tuple[b
     if bad:
         extra = f"\nСтатус бронювання: {', '.join(bad)} — перевірте в застосунку."
     return True, extra
+
+
+def taken_first(reason: str) -> bool:
+    """Клуб відмовив, бо цей час уже хтось забронював (ми не встигли)."""
+    r = str(reason).upper()
+    return any(s in r for s in ("ALREADYBOOKED", "ALREADY_BOOKED", "HOUR_OCCUPIED", "OCCUPIED"))
 
 
 def needs_cash(it: dict) -> bool:
@@ -786,7 +823,11 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
                 send_calendar(item, sources[item["src"]], tz, f"{cost.strip()}\n{cancel_text(item, tz, cancel_h)}")
             else:
                 b["failed"].append(item["key"])
-                tg_send(f"⚠️ Не вдалося забронювати\n{describe(item, sources)}\nПричина: {extra}")
+                if taken_first(extra):
+                    tg_send(f"⏱ Не встиг: слот забронював хтось інший раніше\n{describe(item, sources)}\n"
+                            f"Шукатиму інший час цього дня на наступній перевірці.")
+                else:
+                    tg_send(f"⚠️ Не вдалося забронювати\n{describe(item, sources)}\nПричина: {extra}")
             continue
         # мало часу до гри (або досягнуто ліміту автоброней) -> питаємо
         oid = next_id(b)
@@ -1488,6 +1529,15 @@ if __name__ == "__main__":
         send_calendar({"day": _day, "start": _h(_st), "end": _h(_en), "court": f"{_short}{SEP}{_court}",
                        "src": _short, "uuid": _bid}, _src, ZoneInfo(_cfg["timezone"]),
                       f"Ціна: {_res.get('_cost')} zł (оплата в клубі){_cu}")
+    elif cmd == "tt-warm":  # перед опівніччю: вхід у twojtenis заздалегідь (токен у тимчасовому файлі запуску)
+        _cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+        _src = next((s for s in _cfg["sources"] if s.get("type") == "twojtenis" and s.get("enabled", True)), None)
+        if _src and os.environ.get("TWOJTENIS_LOGIN") and _src["short"] in (_cfg.get("booking") or {}).get("sources", []):
+            try:
+                Twojtenis(_src).login(fresh=True)
+                print("twojtenis: вхід заздалегідь OK")
+            except T4UError as exc:
+                print(f"twojtenis: вхід заздалегідь не вдався: {exc}")
     elif cmd == "cash":  # ваші майбутні броні tenis4u «до оплати» -> оплата готівкою
         _cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         _src = next(s for s in _cfg["sources"] if s.get("type") == "tenis4u")

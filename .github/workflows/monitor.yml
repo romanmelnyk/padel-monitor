@@ -84,7 +84,7 @@ jobs:
           to_midnight() {
             local hms s d best=86400; hms=$(TZ=Europe/Warsaw date +%H%M%S)
             s=$(( 10#${hms:0:2} * 3600 + 10#${hms:2:2} * 60 + 10#${hms:4:2} ))
-            for t in 10 60; do
+            for t in 10 60 86280; do  # 00:00:10, 00:01:00 і 23:58:00 (вхід у Błonia заздалегідь)
               d=$(( t - s )); [ "$d" -le 0 ] && d=$(( d + 86400 ))
               [ "$d" -lt "$best" ] && best=$d
             done
@@ -95,6 +95,8 @@ jobs:
           last_commit=$(date +%s)
           while [ "$(date +%s)" -lt "$end" ] || near_midnight; do
             started=$(date +%s)
+            # 23:56-23:59: входимо в Błonia заздалегідь, щоб о 00:00 бронювати без ~30 с на вхід
+            m=$(wmin); if [ "$m" -ge 1436 ] && [ "$m" -le 1439 ]; then python booker.py tt-warm || echo "tt-warm failed"; fi
             python collector.py || echo "collector failed"
             if ! midnight_rush; then python booker.py ptmates-sync || echo "ptmates sync failed"; fi
             if ! midnight_rush && [ $(( started - last_commit )) -ge "$COMMIT_EVERY_SECONDS" ]; then
