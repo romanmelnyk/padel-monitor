@@ -9571,3 +9571,6 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-12-01T08:31:00+01:00,2026-12-05,07:30,PadelHouse · Padel 1 Noho,taken,5699,13470
 2026-12-01T08:31:00+01:00,2026-12-05,08:00,PadelHouse · Padel 1 Noho,taken,5729,13470
 2026-12-01T08:31:00+01:00,2026-12-05,08:30,PadelHouse · Padel 1 Noho,taken,5759,13470
+2026-12-01T09:01:00+01:00,2026-12-05,07:00,PadelHouse · Padel 1 Noho,freed,5639,
+2026-12-01T09:01:00+01:00,2026-12-05,07:30,PadelHouse · Padel 1 Noho,freed,5669,
+2026-12-01T09:01:00+01:00,2026-12-01,09:00,Błonia · Padel 3,expired,0,10620
