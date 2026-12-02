@@ -429,7 +429,10 @@ class Twojtenis:
         except T4UError as exc:
             return f"{exc} | порожні поля: {nulls or '-'}"
 
-    def _prepare(self, location_id: str, day: str, start: str, end: str) -> tuple[dict, dict]:
+    def profile(self) -> dict:
+        """Ваш профіль гравця в клубі (кешується, щоб опівночі не витрачати на нього час)."""
+        if getattr(self, "_prof", None):
+            return self._prof
         me = self._req("GET", f"{self.api}/Players/me")
         try:
             prof = self._req("GET", f"{self.api}/Clubs/{self.club}/players/{me['id']}")
@@ -437,6 +440,11 @@ class Twojtenis:
             if "HTTP 404" not in str(exc):
                 raise
             prof = self._req("POST", f"{self.api}/Clubs/{self.club}/players/{me['id']}")
+        self._prof = prof
+        return prof
+
+    def _prepare(self, location_id: str, day: str, start: str, end: str) -> tuple[dict, dict]:
+        prof = self.profile()
         if prof.get("isBlocked"):
             raise T4UError("ваш профіль у клубі заблоковано")
         calc = self._req("POST", f"{self.api}/Clubs/{self.club}/actions/calculate-price", {
@@ -737,6 +745,150 @@ def cancel_text(item: dict, tz: ZoneInfo, hours: int) -> str:
     return f"Скасувати безкоштовно можна до {fmt_day(dl.date().isoformat())} {dl:%H:%M}."
 
 
+def announce_booked(item: dict, b: dict, sources: dict, tz: ZoneInfo, cancel_h: int, extra: str = "") -> None:
+    """Автобронь вдалася: запам'ятати, повідомити з кнопкою скасування, додати в календар."""
+    b["bookings"].append(item)
+    cost = f"\nЦіна: {item['cost']:g} zł (оплата в клубі)" if item.get("cost") else ""
+    item["msg"] = tg_send(
+        f"✅ Забронював корт\n{describe(item, sources)}{cost}\n"
+        f"{cancel_text(item, tz, cancel_h)}{extra}\n"
+        f"{my_url(sources[item['src']])}",
+        [[("❌ Скасувати бронь", f"c:{item['id']}")]])
+    send_calendar(item, sources[item["src"]], tz, f"{cost.strip()}\n{cancel_text(item, tz, cancel_h)}")
+
+
+def midnight_rush(now: datetime) -> bool:
+    return (now.hour == 23 and now.minute >= 55) or (now.hour == 0 and now.minute < 5)
+
+
+# ---------------------------------------------------------------- «постріл» опівночі (Błonia)
+# Опівночі новий день у Błonia розбирають за секунди. Тому о 23:58 бот уже бачить розклад нового дня
+# (там стоять лише постійні броні клубу), заздалегідь обирає гру і входить, а рівно о 00:00:00 одразу
+# надсилає бронь (ціна + бронь), повторюючи щосекунди, поки день не відкриється.
+
+def _plan_file() -> Path:
+    import tempfile
+    return Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "padel_midnight_plan.json"
+
+
+def midnight_prepare() -> int:
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    tz = ZoneInfo(cfg["timezone"])
+    now = datetime.now(tz)
+    bcfg = cfg.get("booking") or {}
+    path = _plan_file()
+    path.unlink(missing_ok=True)
+    src = next((s for s in cfg["sources"] if s.get("type") == "twojtenis" and s.get("enabled", True)
+                and s["short"] in bcfg.get("sources", [])), None)
+    if not bcfg.get("enabled") or not src or not os.environ.get("TWOJTENIS_LOGIN"):
+        return 0
+    day = ((now + timedelta(minutes=10)).date() + timedelta(days=int(src.get("days_ahead", 7)))).isoformat()
+    b = bstate(load_state())
+    if day in {x["day"] for x in active_bookings(b, now)} or day in b["skipped_days"]:
+        print(f"опівнічний план: {day} уже заброньовано або пропущено")
+        return 0
+    if sum(1 for x in active_bookings(b, now) if x.get("auto")) >= bcfg.get("max_active_auto", 3):
+        print("опівнічний план: досягнуто ліміту автоброней")
+        return 0
+    client = Twojtenis(src)
+    try:
+        client.login(fresh=True)
+        prof = client.profile()
+    except T4UError as exc:
+        print(f"опівнічний план: вхід не вдався: {exc}")
+        return 1
+    import collector  # той самий розрахунок вільних клітинок, що й у звичайній перевірці
+    day_start = datetime.fromisoformat(f"{day}T00:00").replace(tzinfo=tz)
+    try:
+        res = collector.collect_twojtenis(dict(src, days_ahead=0), cfg, tz, day_start)
+    except Exception as exc:  # noqa: BLE001
+        print(f"опівнічний план: розклад {day} недоступний: {exc}")
+        return 1
+    courts: dict[str, set[int]] = {}
+    for key in res["free"]:
+        d, hm, court = key.split("|", 2)
+        if d == day:
+            courts.setdefault(court, set()).add(to_min(hm))
+    plan = plan_game(courts, day, cfg, src)
+    if not plan:
+        print(f"опівнічний план: на {day} у ваш час немає гри від {bcfg.get('min_minutes', 90)} хв")
+        return 0
+    plan.update(src=src["short"],
+                key=f"{day}|{plan['start']}|" + "+".join(s["court"] for s in plan["segments"]))
+    stations = {s["court"]: res["court_ids"][s["court"]] for s in plan["segments"]}
+    path.write_text(json.dumps({"plan": plan, "stations": stations, "prof": prof}, ensure_ascii=False),
+                    encoding="utf-8")
+    print(f"опівнічний план: {day} {to_hm(plan['start'])}–{to_hm(plan['end'])} {court_text(plan)}")
+    return 0
+
+
+def _too_early(reason: str) -> bool:
+    r = str(reason).upper()
+    return "TOOFAR" in r or "TOO_FAR" in r or "НЕ ДАВ ЦІНУ" in r
+
+
+def midnight_fire() -> int:
+    path = _plan_file()
+    if not path.exists():
+        return 0
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    path.unlink(missing_ok=True)  # одна спроба на ніч; далі працює звичайна перевірка
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    tz = ZoneInfo(cfg["timezone"])
+    sources = {s["short"]: s for s in cfg["sources"]}
+    item = saved["plan"]
+    src = sources[item["src"]]
+    client = Twojtenis(src)
+    client.login()
+    client._prof = saved.get("prof")
+    deadline = time.time() + 20
+    uuids: list[str] = []
+    results: list[dict] = []
+    error = ""
+    for s in segments_of(item):
+        while True:
+            try:
+                res = client.book(saved["stations"][s["court"]], s["court"].split(SEP, 1)[-1], item["day"],
+                                  f"{to_hm(s['start'])}:00", f"{to_hm(s['end'] % (24 * 60))}:00")
+                uuid = res.get("id") or res.get("uuid")
+                if not uuid:
+                    raise T4UError(f"незрозуміла відповідь: {json.dumps(res, ensure_ascii=False)[:200]}")
+                uuids.append(str(uuid))
+                results.append(res)
+                break
+            except T4UError as exc:
+                if _too_early(str(exc)) and time.time() < deadline:
+                    time.sleep(1)  # день ще не відкрився - пробуємо знову
+                    continue
+                error = str(exc)
+                break
+        if error:
+            break
+    state = load_state()
+    b = bstate(state)
+    now = datetime.now(tz)
+    if error:
+        for u in uuids:
+            try:
+                client.cancel(u)
+            except T4UError:
+                pass
+        print(f"опівнічна бронь не вдалася о {now:%H:%M:%S}: {error}")
+        b["failed"].append(item["key"])
+        save_state(state)
+        return 1  # звичайна перевірка одразу після цього пошукає інший варіант
+    item.update(id=next_id(b), auto=True, status="active", uuid=uuids[0], uuids=uuids)
+    costs = [r.get("_cost") for r in results if r.get("_cost") is not None]
+    item["cost"] = sum(float(c) for c in costs) if costs else None
+    until = sorted(str(r["cancelUntil"]) for r in results if r.get("cancelUntil"))
+    if until:
+        item["cancel_until"] = until[0]
+    announce_booked(item, b, sources, tz, (cfg.get("booking") or {}).get("cancel_limit_hours", 24))
+    save_state(state)
+    print(f"опівнічна бронь OK о {now:%H:%M:%S}: {item['day']} {to_hm(item['start'])}–{to_hm(item['end'])}")
+    return 0
+
+
 def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneInfo,
             sources: dict, court_ids: dict) -> set[str]:
     """Викликається з collector.py після кожної перевірки. Повертає дні, про які не треба
@@ -757,7 +909,7 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
         return set()
 
     today = now.date().isoformat()
-    if not os.environ.get("PADEL_SELFTEST"):
+    if not os.environ.get("PADEL_SELFTEST") and not midnight_rush(now):  # опівночі - не гаємо часу
         verify_bookings(b, sources, now)
     booked_days = {x["day"] for x in active_bookings(b, now)}
     # прибираємо старе
@@ -812,15 +964,8 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
             item["auto"] = True
             ok, extra = do_book(item, sources, court_ids, tz)
             if ok:
-                b["bookings"].append(item)
+                announce_booked(item, b, sources, tz, cancel_h, extra)
                 quiet.add(day)
-                cost = f"\nЦіна: {item['cost']:g} zł (оплата в клубі)" if item.get("cost") else ""
-                item["msg"] = tg_send(
-                    f"✅ Забронював корт\n{describe(item, sources)}{cost}\n"
-                    f"{cancel_text(item, tz, cancel_h)}{extra}\n"
-                    f"{my_url(sources[item['src']])}",
-                    [[("❌ Скасувати бронь", f"c:{item['id']}")]])
-                send_calendar(item, sources[item["src"]], tz, f"{cost.strip()}\n{cancel_text(item, tz, cancel_h)}")
             else:
                 b["failed"].append(item["key"])
                 if taken_first(extra):
@@ -1529,6 +1674,10 @@ if __name__ == "__main__":
         send_calendar({"day": _day, "start": _h(_st), "end": _h(_en), "court": f"{_short}{SEP}{_court}",
                        "src": _short, "uuid": _bid}, _src, ZoneInfo(_cfg["timezone"]),
                       f"Ціна: {_res.get('_cost')} zł (оплата в клубі){_cu}")
+    elif cmd == "tt-prepare":  # 23:58: план гри на новий день Błonia + вхід заздалегідь
+        sys.exit(midnight_prepare())
+    elif cmd == "tt-fire":  # 00:00:00: одразу бронюємо підготовлене
+        sys.exit(midnight_fire())
     elif cmd == "tt-warm":  # перед опівніччю: вхід у twojtenis заздалегідь (токен у тимчасовому файлі запуску)
         _cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         _src = next((s for s in _cfg["sources"] if s.get("type") == "twojtenis" and s.get("enabled", True)), None)

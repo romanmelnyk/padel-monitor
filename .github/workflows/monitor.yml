@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  POLL_SECONDS: "1800"      # інтервал між перевірками (30 хв); додатково щоночі о 00:00:10 і 00:01 за Варшавою
+  POLL_SECONDS: "1800"      # інтервал між перевірками (30 хв); додатково щоночі о 00:00:00 і 00:01 за Варшавою
   RUN_MINUTES: "300"        # скільки працює один запуск; біля опівночі подовжується, щоб не було паузи
   COMMIT_EVERY_SECONDS: "600"  # комітити журнали не частіше ніж раз на 10 хв
 
@@ -79,12 +79,12 @@ jobs:
           near_midnight() { local m; m=$(wmin); [ "$m" -ge 1425 ] || [ "$m" -lt 20 ]; }
           # 23:55-00:05: лише перевірка кортів, без PTmates (щоб нічні перевірки не запізнювались)
           midnight_rush() { local m; m=$(wmin); [ "$m" -ge 1435 ] || [ "$m" -lt 5 ]; }
-          # секунд до найближчої нічної перевірки за Варшавою: 00:00:10 (новий день щойно відкрився)
+          # секунд до найближчої нічної перевірки за Варшавою: 00:00:00 (новий день щойно відкрився)
           # і 00:01:00 (повторно, якщо клуб відкрив день із запізненням)
           to_midnight() {
             local hms s d best=86400; hms=$(TZ=Europe/Warsaw date +%H%M%S)
             s=$(( 10#${hms:0:2} * 3600 + 10#${hms:2:2} * 60 + 10#${hms:4:2} ))
-            for t in 10 60 86280; do  # 00:00:10, 00:01:00 і 23:58:00 (вхід у Błonia заздалегідь)
+            for t in 0 60 86280; do  # 00:00:00 (постріл + перевірка), 00:01:00 і 23:58:00 (підготовка Błonia)
               d=$(( t - s )); [ "$d" -le 0 ] && d=$(( d + 86400 ))
               [ "$d" -lt "$best" ] && best=$d
             done
@@ -95,8 +95,10 @@ jobs:
           last_commit=$(date +%s)
           while [ "$(date +%s)" -lt "$end" ] || near_midnight; do
             started=$(date +%s)
-            # 23:56-23:59: входимо в Błonia заздалегідь, щоб о 00:00 бронювати без ~30 с на вхід
-            m=$(wmin); if [ "$m" -ge 1436 ] && [ "$m" -le 1439 ]; then python booker.py tt-warm || echo "tt-warm failed"; fi
+            # 23:56-23:59: вхід у Błonia заздалегідь і план гри на новий день (за розкладом, що вже видно)
+            m=$(wmin); if [ "$m" -ge 1436 ] && [ "$m" -le 1439 ]; then python booker.py tt-prepare || echo "tt-prepare failed"; fi
+            # 00:00: одразу бронюємо підготовлене, ще до звичайної перевірки
+            if [ "$m" -eq 0 ]; then python booker.py tt-fire || echo "tt-fire: не вдалось, далі звичайна перевірка"; fi
             python collector.py || echo "collector failed"
             if ! midnight_rush; then python booker.py ptmates-sync || echo "ptmates sync failed"; fi
             if ! midnight_rush && [ $(( started - last_commit )) -ge "$COMMIT_EVERY_SECONDS" ]; then
