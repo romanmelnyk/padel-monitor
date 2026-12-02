@@ -17,7 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  POLL_SECONDS: "1800"      # інтервал між перевірками (30 хв); додатково щоночі о 00:00:00 і 00:01 за Варшавою
+  POLL_SECONDS: "300"       # цикл кожні 5 хв; кожен клуб опитується не частіше за свій min_interval_seconds (config.json); додатково щоночі о 00:00:00 і 00:01 за Варшавою
+  PTMATES_EVERY_SECONDS: "1800"  # синхронізація PTmates раз на 30 хв
   RUN_MINUTES: "300"        # скільки працює один запуск; біля опівночі подовжується, щоб не було паузи
   COMMIT_EVERY_SECONDS: "600"  # комітити журнали не частіше ніж раз на 10 хв
 
@@ -93,6 +94,7 @@ jobs:
 
           end=$(( $(date +%s) + RUN_MINUTES * 60 ))
           last_commit=$(date +%s)
+          last_pt=0
           while [ "$(date +%s)" -lt "$end" ] || near_midnight; do
             started=$(date +%s)
             # 23:56-23:59: вхід у Błonia заздалегідь і план гри на новий день (за розкладом, що вже видно)
@@ -100,7 +102,9 @@ jobs:
             # 00:00: одразу бронюємо підготовлене, ще до звичайної перевірки
             if [ "$m" -eq 0 ]; then python booker.py tt-fire || echo "tt-fire: не вдалось, далі звичайна перевірка"; fi
             python collector.py || echo "collector failed"
-            if ! midnight_rush; then python booker.py ptmates-sync || echo "ptmates sync failed"; fi
+            if ! midnight_rush && [ $(( started - last_pt )) -ge "$PTMATES_EVERY_SECONDS" ]; then
+              python booker.py ptmates-sync || echo "ptmates sync failed"; last_pt=$(date +%s)
+            fi
             if ! midnight_rush && [ $(( started - last_commit )) -ge "$COMMIT_EVERY_SECONDS" ]; then
               commit_data; last_commit=$(date +%s)
             fi

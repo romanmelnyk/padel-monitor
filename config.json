@@ -13,7 +13,8 @@
       "station_icon": "PADEL",
       "booking_url": "https://app.tenis4u.pl/court/104",
       "exclude_station_ids": [1197],
-      "days_ahead": 30
+      "days_ahead": 30,
+      "min_interval_seconds": 900
     },
     {
       "type": "tenis4u",
@@ -26,7 +27,8 @@
       "station_icon": "PADEL",
       "booking_url": "https://app.tenis4u.pl/court/480",
       "days_ahead": 14,
-      "booking_unit_minutes": 60
+      "booking_unit_minutes": 60,
+      "min_interval_seconds": 900
     },
     {
       "type": "twojtenis",
@@ -38,7 +40,8 @@
       "booking_url": "https://app.twojtenis.pl/#/clubs/958662f0-0bd2-4fdc-8bef-bb2d69761adb?tab=bookings",
       "court_type": 8,
       "days_ahead": 7,
-      "no_30min_gap": true
+      "no_30min_gap": true,
+      "min_interval_seconds": 300
     }
   ],
   "alerts": {
