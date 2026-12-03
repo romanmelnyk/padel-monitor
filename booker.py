@@ -789,7 +789,7 @@ def verify_bookings(b: dict, sources: dict, now: datetime, state: dict | None = 
     for x in gone:
         x["status"] = "gone"
         forget_game(state, x)
-        pt = " і PTmates" if "blonia" in _norm(x.get("src", "")) else ""
+        pt = "; з PTmates приберу протягом 30 хв" if "blonia" in _norm(x.get("src", "")) else ""
         tg_send(f"ℹ️ Бронь більше не активна (скасована клубом або вами), прибрав з календаря{pt}:\n"
                 f"{describe(x, sources)}")
 
@@ -1563,6 +1563,20 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
             hidden = pm.setdefault("hidden", {})
             if rid in hidden:
                 continue
+            gone_ok = False
+            for path in (f"/api/games/custom/{rid}", f"/api/reservations/{rid}"):  # кнопки видалення на сайті немає
+                try:
+                    res = _pt("DELETE", path)
+                    if isinstance(res, dict) and res.get("ok") is True:
+                        gone_ok = True
+                        break
+                except Exception:  # noqa: BLE001 - такого запиту може не бути (404/405)
+                    pass
+            if gone_ok:
+                hidden[rid] = str(r.get("starts_at"))[:10]
+                changed = True
+                print(f"ptmates: гру Błonia {str(r.get('starts_at'))[:16]} видалено")
+                continue
             try:
                 res = _pt("POST", f"/api/reservations/{rid}/manage", {
                     "players": [p for p in players if p != me], "is_public": False, "privacy_mode": "PERSONAL",
@@ -1581,6 +1595,8 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
                     changed = True
                 except Exception as exc2:  # noqa: BLE001 - відповідь може бути не JSON
                     log(f"ptmates/remove-me {rid[:8]}: {exc2}")
+                    tg_send(f"⚠️ PTmates: не вдалося прибрати скасовану гру Błonia {str(r.get('starts_at'))[:16]}. "
+                            f"Приберіть її вручну на ptmates.com ({exc2})")
             continue
         privacy = str(data.get("privacyByReservationId", {}).get(rid) or "PERSONAL").upper()
         from_t4u = str(r.get("source") or "").upper() == "API"
