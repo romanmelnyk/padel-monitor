@@ -1466,6 +1466,56 @@ def _pt(method: str, path: str, body=None):
     return json.loads(raw) if raw.strip() else {}
 
 
+def _pt_delete_forms(rid: str) -> list[tuple[str, dict]]:
+    """Форми «Видалити гру» для гри rid зі сторінки «Мої ігри»: [(адреса, приховані поля)]."""
+    import html as htmlmod
+    import re
+    req = urllib.request.Request(PTMATES_URL + "/my-games", headers={
+        "Cookie": _pt_cookie(), "User-Agent": "padel-slot-monitor/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        _pt_absorb(resp.headers)
+        page = resp.read().decode("utf-8", "replace")
+    keys = {rid, rid.removeprefix("local-"), urllib.parse.quote(rid, safe="")}
+    out = []
+    for f in re.findall(r"<form\b.*?</form>", page, re.S | re.I):
+        head = f[:f.find(">") + 1]
+        if "js-confirm-delete-game" not in head:
+            continue
+        m = re.search(r'action=["\']([^"\']+)', head)
+        action = htmlmod.unescape(m.group(1)) if m else ""
+        if not action or not any(k and k in action for k in keys):
+            continue
+        fields = {}
+        for tag in re.findall(r"<input\b[^>]*>", f, re.I):
+            attrs = dict((k.lower(), htmlmod.unescape(v)) for k, v in re.findall(r'(\w[\w-]*)=["\']([^"\']*)', tag))
+            if attrs.get("type", "").lower() == "hidden" and attrs.get("name"):
+                fields[attrs["name"]] = attrs.get("value", "")
+        out.append((action, fields))
+    return out
+
+
+def _pt_delete_game(rid: str) -> bool:
+    """Видаляє вашу гру PTmates так само, як кнопка «Видалити гру» у «Мої ігри». True - гри більше немає."""
+    forms = _pt_delete_forms(rid)
+    if not forms:
+        return False
+    action, fields = forms[0]
+    url = action if action.startswith("http") else PTMATES_URL + action
+    if not url.startswith(PTMATES_URL + "/"):
+        return False  # ніколи не надсилаємо форму на чужу адресу
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode("utf-8"), method="POST", headers={
+        "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": _pt_csrf(),
+        "Origin": PTMATES_URL, "Referer": f"{PTMATES_URL}/my-games",
+        "Cookie": _pt_cookie(), "User-Agent": "padel-slot-monitor/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            _pt_absorb(resp.headers)
+            resp.read()
+    except urllib.error.HTTPError as exc:
+        raise T4UError(f"PTmates HTTP {exc.code} POST {action}: {exc.read()[:200]!r}") from None
+    return not _pt_delete_forms(rid)  # перевіряємо: форми видалення цієї гри вже немає
+
+
 def _norm(s: str) -> str:
     return str(s or "").lower().replace("ł", "l").replace("ó", "o").replace("ń", "n").strip()
 
@@ -1490,9 +1540,10 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
     today = now.date().isoformat()
     for k in [k for k, d in dead.items() if d < today]:
         dead.pop(k)
-    hidden_old = pm.get("hidden") or {}
-    for k in [k for k, d in hidden_old.items() if d < today]:
-        hidden_old.pop(k)
+    for name in ("hidden", "del_warned"):
+        old = pm.get(name) or {}
+        for k in [k for k, d in old.items() if d < today]:
+            old.pop(k)
     if tt_src and os.environ.get("TWOJTENIS_LOGIN") and (time.time() - cache["ts"] > BLONIA_REFRESH_SEC or bot_new):
         try:
             c = Twojtenis(tt_src)
@@ -1559,23 +1610,23 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
             continue
         players = list(data.get("playersByReservationId", {}).get(rid) or [])
         if "blonia" in _norm(r.get("title")) and str(r.get("starts_at"))[:16] in dead:
-            # бронь у Błonia скасовано; видалити гру PTmates не дає, тож ховаємо її і виходимо зі складу
+            # бронь у Błonia скасовано -> видаляємо гру (кнопка «Видалити гру» у «Мої ігри»);
+            # якщо не вийде - ховаємо її і виходимо зі складу
             hidden = pm.setdefault("hidden", {})
+            try:
+                if _pt_delete_game(rid):
+                    changed = True
+                    print(f"ptmates: гру Błonia {str(r.get('starts_at'))[:16]} видалено")
+                    continue
+                log(f"ptmates/delete {rid[:8]}: форми видалення на сторінці «Мої ігри» не знайдено")
+            except Exception as exc:  # noqa: BLE001 - не має ламати синхронізацію
+                log(f"ptmates/delete {rid[:8]}: {type(exc).__name__}: {str(exc)[:200]}")
+            warned = pm.setdefault("del_warned", {})
+            if rid not in warned:
+                warned[rid] = str(r.get("starts_at"))[:10]
+                tg_send(f"⚠️ PTmates: не вдалося видалити скасовану гру Błonia {str(r.get('starts_at'))[:16]} "
+                        f"(сховав її). Видаліть вручну: Мої ігри → ⋯ → Видалити гру.")
             if rid in hidden:
-                continue
-            gone_ok = False
-            for path in (f"/api/games/custom/{rid}", f"/api/reservations/{rid}"):  # кнопки видалення на сайті немає
-                try:
-                    res = _pt("DELETE", path)
-                    if isinstance(res, dict) and res.get("ok") is True:
-                        gone_ok = True
-                        break
-                except Exception:  # noqa: BLE001 - такого запиту може не бути (404/405)
-                    pass
-            if gone_ok:
-                hidden[rid] = str(r.get("starts_at"))[:10]
-                changed = True
-                print(f"ptmates: гру Błonia {str(r.get('starts_at'))[:16]} видалено")
                 continue
             try:
                 res = _pt("POST", f"/api/reservations/{rid}/manage", {
