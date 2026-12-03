@@ -402,7 +402,12 @@ class Twojtenis:
         today = date.today()
         q = urllib.parse.urlencode({"from": today.isoformat(), "to": (today + timedelta(days=40)).isoformat()})
         items = self._req("GET", f"{self.svc}/api/v1/bookings/my?{q}") or []
-        return [b for b in items if isinstance(b, dict) and not b.get("isDeleted")]
+        def cancelled(b: dict) -> bool:
+            if b.get("isDeleted") or b.get("isCancelled") or b.get("isCanceled") or b.get("cancelledAt"):
+                return True
+            return any(isinstance(v, str) and any(w in v.upper() for w in ("CANCEL", "DELETED", "REJECT"))
+                       for k, v in b.items() if "status" in k.lower() or "state" in k.lower())
+        return [b for b in items if isinstance(b, dict) and not cancelled(b)]
 
     def my_days(self) -> set[str]:
         return {str(b.get("date"))[:10] for b in self.my_bookings()}
@@ -1252,6 +1257,16 @@ def check() -> int:
         try:
             client.login()
             print(f"{src['short']}: вхід OK; дні з вашими бронями: {sorted(client.my_days()) or '-'}")
+            if isinstance(client, Twojtenis):  # діагностика: як twojtenis позначає скасовані броні (без особистих даних)
+                today = date.today()
+                q = urllib.parse.urlencode({"from": today.isoformat(), "to": (today + timedelta(days=40)).isoformat()})
+                for it in client._req("GET", f"{client.svc}/api/v1/bookings/my?{q}") or []:
+                    if not isinstance(it, dict):
+                        continue
+                    flags = {k: v for k, v in it.items() if any(w in k.lower() for w in
+                             ("status", "cancel", "delete", "state", "active", "paid"))}
+                    print(f"  {str(it.get('date'))[:10]} {str(it.get('startTime'))[:5]}-{str(it.get('endTime'))[:5]} "
+                          f"{it.get('locationName')} id={str(it.get('id'))[:8]} {flags}")
         except T4UError as exc:
             print(f"{src['short']}: ПОМИЛКА {exc}")
             rc = 1
