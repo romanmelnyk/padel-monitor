@@ -615,8 +615,9 @@ def cancel_deadline(item: dict, tz: ZoneInfo, hours: int) -> datetime:
     return start - timedelta(hours=hours)
 
 
-def do_book(item: dict, sources: dict, court_ids: dict, tz: ZoneInfo) -> tuple[bool, str]:
-    """Повертає (успіх, текст)."""
+def do_book(item: dict, sources: dict, court_ids: dict, tz: ZoneInfo, force: bool = False) -> tuple[bool, str]:
+    """Повертає (успіх, текст). force: не відмовлятись, якщо на цей день у клубі вже є ваша бронь
+    (заміна на клуб вищого пріоритету або гра, куди вас запросили)."""
     src = sources[item["src"]]
     segs = segments_of(item)
     if any(not court_ids.get(s["court"]) for s in segs):
@@ -633,7 +634,7 @@ def do_book(item: dict, sources: dict, court_ids: dict, tz: ZoneInfo) -> tuple[b
                 raise
             client.login(fresh=True)  # збережений токен уже не діє -> входимо заново
             my_days = client.my_days()
-        if item["day"] in my_days:
+        if item["day"] in my_days and not force:
             return False, f"на цей день у вас уже є бронь у {src.get('name', item['src'])}"
         for s in segs:  # кожну частину гри бронюємо окремо
             station = court_ids[s["court"]]
@@ -687,27 +688,59 @@ def needs_cash(it: dict) -> bool:
                                     (status == "PENDING_PAYMENT" or pay in ("UNPAID", "PENDING_PAYMENT")))
 
 
-def verify_bookings(b: dict, sources: dict, now: datetime) -> None:
-    """Раз на годину звіряє активні броні бота в tenis4u: скасовані (клубом чи вами) знімає,
-    щоб день знову можна було бронювати, і прибирає подію з календаря."""
+def verify_bookings(b: dict, sources: dict, now: datetime, state: dict | None = None) -> None:
+    """Раз на годину звіряє броні: скасовані (клубом чи вами) броні бота знімає, щоб день знову можна було
+    бронювати; будь-яку скасовану бронь прибирає з календаря (а гру Błonia - і з PTmates)."""
     if time.time() - b.get("verified_at", 0) < 3600:
         return
-    mine = [x for x in active_bookings(b, now) if (sources.get(x["src"]) or {}).get("type") == "tenis4u"]
-    if not mine:
-        b["verified_at"] = time.time()
-        return
+    b["verified_at"] = time.time()
+    active = active_bookings(b, now)
+    gone: list[dict] = []
+    tt_mine = [x for x in active if (sources.get(x["src"]) or {}).get("type") == "twojtenis"]
+    if tt_mine and os.environ.get("TWOJTENIS_LOGIN"):
+        try:
+            tc = Twojtenis(sources[tt_mine[0]["src"]])
+            tc.login()
+            try:
+                items = tc.my_bookings()
+            except T4UError as exc:
+                if "HTTP 401" not in str(exc):
+                    raise
+                tc.login(fresh=True)
+                items = tc.my_bookings()
+            alive_tt = {str(it.get("id")) for it in items}
+            gone += [x for x in tt_mine if any(str(u) not in alive_tt for u in (x.get("uuids") or [x["uuid"]]))]
+        except T4UError as exc:
+            log(f"verify/twojtenis: {exc}")
+    t4u_src = next((s for s in sources.values() if s.get("type") == "tenis4u" and s.get("enabled", True)), None)
+    mine = [x for x in active if (sources.get(x["src"]) or {}).get("type") == "tenis4u"]
+    if not t4u_src or not os.environ.get("TENIS4U_LOGIN"):
+        mine = []
     try:
-        client = Tenis4u(sources[mine[0]["src"]])
+        if not t4u_src or not os.environ.get("TENIS4U_LOGIN"):
+            raise T4UError("немає секретів tenis4u")
+        client = Tenis4u(t4u_src)
         client.login()
         alive = set()
         unpaid = set()
+        removed = b.setdefault("cal_removed", {})  # uuid скасованих броней, уже прибраних з календаря -> день
+        today = now.date().isoformat()
+        for k in [k for k, d in removed.items() if d < today]:
+            removed.pop(k)
         for _p, it in client.my_reservations():
             status = str(it.get("status") or "").upper()
+            uid = str(it.get("public_uuid") or it.get("uuid") or it.get("id"))
             if not any(s in status for s in ("CANCEL", "DELETED", "REJECT", "EXPIRED")):
-                uid = str(it.get("public_uuid") or it.get("uuid") or it.get("id"))
                 alive.add(uid)
                 if needs_cash(it):
                     unpaid.add(uid)
+                continue
+            # скасована бронь (зокрема ваша власна) -> її подію в календарі прибираємо один раз
+            day = str(it.get("start_time") or it.get("date") or "")[:10].replace("/", "-")
+            if day >= today and uid not in removed and uid not in {str(x.get("uuid")) for x in mine}:
+                remove_calendar({"cal_uid": f"{uid}@padel-monitor"})
+                removed[uid] = day
+                log(f"verify: скасована бронь tenis4u {day} - подію прибрано з календаря")
         for x in mine:  # броні бота «до оплати» -> оплата готівкою
             for u in x.get("uuids") or [x.get("uuid")]:
                 if u not in unpaid:
@@ -720,20 +753,75 @@ def verify_bookings(b: dict, sources: dict, now: datetime) -> None:
                         log(f"pay_cash {u}: готівка")
                 except T4UError as exc:
                     log(f"pay_cash {u}: {exc}")
+        gone += [x for x in mine if x.get("uuid") and any(u not in alive for u in (x.get("uuids") or [x["uuid"]]))]
     except T4UError as exc:
         log(f"verify: {exc}")
-        return
-    b["verified_at"] = time.time()
-    for x in mine:
-        if x.get("uuid") and any(u not in alive for u in (x.get("uuids") or [x["uuid"]])):
-            x["status"] = "gone"
-            remove_calendar(x)
-            tg_send(f"ℹ️ Бронь більше не активна (скасована клубом або вами), прибрав з календаря:\n"
-                    f"{describe(x, sources)}")
+    for x in gone:
+        x["status"] = "gone"
+        forget_game(state, x)
+        pt = " і PTmates" if "blonia" in _norm(x.get("src", "")) else ""
+        tg_send(f"ℹ️ Бронь більше не активна (скасована клубом або вами), прибрав з календаря{pt}:\n"
+                f"{describe(x, sources)}")
 
 
 def cancel_text(item: dict, tz: ZoneInfo, hours: int) -> str:
     """«Скасувати безкоштовно можна до …» — з відповіді клубу (twojtenis) або за налаштуванням."""
+    dl = free_cancel_until(item, tz, hours)
+    return f"Скасувати безкоштовно можна до {fmt_day(dl.date().isoformat())} {dl:%H:%M}."
+
+
+def club_rank(cfg: dict, src: str) -> int:
+    """Пріоритет клубу: 0 - найвищий (booking.priority у config.json); клуби поза списком - найнижчі."""
+    pr = (cfg.get("booking") or {}).get("priority") or []
+    return pr.index(src) if src in pr else len(pr)
+
+
+def day_games(state: dict, b: dict, now: datetime) -> tuple[dict, set, dict]:
+    """Що вже є у ваші дні: (день -> активна бронь бота, дні з вашими власними іграми не від бота,
+    день -> хто бронював гру, де ви учасник). Ігри беруться з PTmates (оновлюються раз на 30 хв)."""
+    today = now.date().isoformat()
+    bot = {x["day"]: x for x in active_bookings(b, now)}
+    own: set[str] = set()
+    other: dict[str, str] = {}
+    for g in (state.get("ptmates") or {}).get("games") or []:
+        d = g.get("day", "")
+        if d < today or d in bot:
+            continue
+        if g.get("mine"):
+            own.add(d)
+        else:
+            other.setdefault(d, g.get("owner") or "хтось інший")
+    for d in own:
+        other.pop(d, None)
+    return bot, own, other
+
+
+def forget_game(state: dict | None, item: dict) -> None:
+    """Бронь скасовано: прибрати з календаря, а гру Błonia - і з PTmates (на наступній синхронізації)."""
+    remove_calendar(item)
+    if state is not None and "blonia" in _norm(item.get("src", "")):
+        dead = state.setdefault("ptmates", {"hash": {}}).setdefault("dead_blonia", {})
+        dead[f"{item['day']}T{to_hm(item['start'])}"] = item["day"]
+
+
+def cancel_replaced(old: dict, b: dict, sources: dict, state: dict | None) -> str:
+    """Скасовує бронь нижчого пріоритету після вдалої броні вищого. Повертає рядок для повідомлення."""
+    src = sources.get(old["src"]) or {}
+    try:
+        client = client_for(src)
+        client.login()
+        for u in old.get("uuids") or [old["uuid"]]:
+            client.cancel(u)
+    except T4UError as exc:
+        return (f"\n⚠️ Попередню бронь скасувати не вдалося ({exc}), скасуйте її вручну:\n"
+                f"{describe(old, sources)}\n{my_url(src)}")
+    old["status"] = "replaced"
+    tg_edit(old.get("msg"), "🔄 Замінено на клуб вищого пріоритету, бронь скасовано:\n" + describe(old, sources))
+    forget_game(state, old)
+    return f"\n🔄 Замість попередньої броні (скасовано):\n{describe(old, sources)}"
+
+
+def free_cancel_until(item: dict, tz: ZoneInfo, hours: int) -> datetime:
     dl = None
     if item.get("cancel_until"):
         try:
@@ -741,8 +829,7 @@ def cancel_text(item: dict, tz: ZoneInfo, hours: int) -> str:
             dl = dl.replace(tzinfo=tz) if dl.tzinfo is None else dl.astimezone(tz)
         except ValueError:
             dl = None
-    dl = dl or cancel_deadline(item, tz, hours)
-    return f"Скасувати безкоштовно можна до {fmt_day(dl.date().isoformat())} {dl:%H:%M}."
+    return dl or cancel_deadline(item, tz, hours)
 
 
 def announce_booked(item: dict, b: dict, sources: dict, tz: ZoneInfo, cancel_h: int, extra: str = "") -> None:
@@ -783,12 +870,15 @@ def midnight_prepare() -> int:
     if not bcfg.get("enabled") or not src or not os.environ.get("TWOJTENIS_LOGIN"):
         return 0
     day = ((now + timedelta(minutes=10)).date() + timedelta(days=int(src.get("days_ahead", 7)))).isoformat()
-    b = bstate(load_state())
-    if day in {x["day"] for x in active_bookings(b, now)} or day in b["skipped_days"]:
-        print(f"опівнічний план: {day} уже заброньовано або пропущено")
+    state = load_state()
+    b = bstate(state)
+    bot, own, other = day_games(state, b, now)
+    cur = bot.get(day)
+    if day in b["skipped_days"] or day in own or day in other:
+        print(f"опівнічний план: {day} пропущено або у вас уже є гра (тоді лише пропозиція кнопкою)")
         return 0
-    if sum(1 for x in active_bookings(b, now) if x.get("auto")) >= bcfg.get("max_active_auto", 3):
-        print("опівнічний план: досягнуто ліміту автоброней")
+    if cur and club_rank(cfg, cur["src"]) <= club_rank(cfg, src["short"]):
+        print(f"опівнічний план: {day} уже заброньовано")
         return 0
     client = Twojtenis(src)
     try:
@@ -815,6 +905,8 @@ def midnight_prepare() -> int:
         return 0
     plan.update(src=src["short"],
                 key=f"{day}|{plan['start']}|" + "+".join(s["court"] for s in plan["segments"]))
+    if cur:  # на цей день є бронь у клубі нижчого пріоритету - після успіху її скасуємо
+        plan["replaces"] = cur["id"]
     stations = {s["court"]: res["court_ids"][s["court"]] for s in plan["segments"]}
     path.write_text(json.dumps({"plan": plan, "stations": stations, "prof": prof}, ensure_ascii=False),
                     encoding="utf-8")
@@ -883,7 +975,11 @@ def midnight_fire() -> int:
     until = sorted(str(r["cancelUntil"]) for r in results if r.get("cancelUntil"))
     if until:
         item["cancel_until"] = until[0]
-    announce_booked(item, b, sources, tz, (cfg.get("booking") or {}).get("cancel_limit_hours", 24))
+    extra = ""
+    old = next((x for x in active_bookings(b, now) if x.get("id") == item.get("replaces")), None)
+    if old:
+        extra = cancel_replaced(old, b, sources, state)
+    announce_booked(item, b, sources, tz, (cfg.get("booking") or {}).get("cancel_limit_hours", 24), extra)
     save_state(state)
     print(f"опівнічна бронь OK о {now:%H:%M:%S}: {item['day']} {to_hm(item['start'])}–{to_hm(item['end'])}")
     return 0
@@ -910,8 +1006,7 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
 
     today = now.date().isoformat()
     if not os.environ.get("PADEL_SELFTEST") and not midnight_rush(now):  # опівночі - не гаємо часу
-        verify_bookings(b, sources, now)
-    booked_days = {x["day"] for x in active_bookings(b, now)}
+        verify_bookings(b, sources, now, state)
     # прибираємо старе
     b["offers"] = {k: o for k, o in b["offers"].items() if o["day"] >= today}
     b["skipped_days"] = [d for d in b["skipped_days"] if d >= today]
@@ -933,12 +1028,18 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
             o["status"] = "gone"
             tg_edit(o.get("msg"), "⌛ Слот уже зайняли:\n" + describe(o, sources))
 
-    quiet = booked_days | open_offer_days | set(b["skipped_days"])
-    # кандидати: у кожен день найраніша гра серед дозволених клубів (можна з частин на різних кортах)
+    bot_days, own_days, other_days = day_games(state, b, now)
+    # дні з бронню бота не «тихі» для заміни на клуб вищого пріоритету, але звичайних сповіщень про них не треба
+    quiet = own_days | open_offer_days | set(b["skipped_days"])
+    # кандидати: у кожен день гра в клубі з найвищим пріоритетом, а в ньому - найраніша
+    # (можна з частин на різних кортах одного клубу)
     by_day: dict[str, dict] = {}
     for (day, src), courts in sorted(clubs.items()):
         if src not in allowed or day in quiet or day < today:
             continue
+        cur = bot_days.get(day)
+        if cur and club_rank(cfg, src) >= club_rank(cfg, cur["src"]):
+            continue  # уже є бронь у клубі не нижчого пріоритету
         plan = plan_game(courts, day, cfg, sources.get(src) or {})
         if not plan:
             continue
@@ -949,17 +1050,36 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
         plan["key"] = f"{day}|{plan['start']}|" + "+".join(s["court"] for s in plan["segments"])
         if plan["key"] in b["failed"]:
             continue
-        if day not in by_day or plan["start"] < by_day[day]["start"]:
+        best = by_day.get(day)
+        if not best or (club_rank(cfg, src), plan["start"]) < (club_rank(cfg, best["src"]), best["start"]):
             by_day[day] = plan
 
     auto_hours = bcfg.get("auto_min_lead_hours", 30)
-    max_auto = bcfg.get("max_active_auto", 3)
     cancel_h = bcfg.get("cancel_limit_hours", 24)
     for day, item in sorted(by_day.items()):
         start_dt = datetime.fromisoformat(f"{day}T{to_hm(item['start'])}").replace(tzinfo=tz)
         lead_h = (start_dt - now).total_seconds() / 3600
-        n_auto = sum(1 for x in active_bookings(b, now) if x.get("auto"))
-        if lead_h >= auto_hours and n_auto < max_auto:
+        cur = bot_days.get(day)
+        if cur:
+            # заміна на клуб вищого пріоритету: лише поки обидві броні можна скасувати безкоштовно
+            if lead_h < auto_hours or free_cancel_until(cur, tz, cancel_h) <= now:
+                continue
+            item["id"] = next_id(b)
+            item["auto"] = True
+            item["replaces"] = cur["id"]
+            ok, extra = do_book(item, sources, court_ids, tz, force=True)
+            if ok:
+                extra += cancel_replaced(cur, b, sources, state)
+                announce_booked(item, b, sources, tz, cancel_h, extra)
+            else:
+                b["failed"].append(item["key"])
+                log(f"заміна на {item['key']} не вдалася: {extra}")
+            continue
+        if day in other_days:
+            # у цей день уже є гра, яку бронював хтось інший (ви учасник) -> лише пропозиція кнопкою
+            item["force"] = True
+            why = f"У цей день у вас уже є гра (бронював {other_days[day]})"
+        elif lead_h >= auto_hours:
             item["id"] = next_id(b)
             item["auto"] = True
             ok, extra = do_book(item, sources, court_ids, tz)
@@ -974,17 +1094,17 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
                 else:
                     tg_send(f"⚠️ Не вдалося забронювати\n{describe(item, sources)}\nПричина: {extra}")
             continue
-        # мало часу до гри (або досягнуто ліміту автоброней) -> питаємо
+        else:
+            why = f"До гри менше ніж {auto_hours} год"
         oid = next_id(b)
         item["status"] = "open"
-        why = "До гри менше ніж " + f"{auto_hours} год" if lead_h < auto_hours else f"Уже є {n_auto} автоброні"
         item["msg"] = tg_send(
             f"🎾 Вільний корт. Забронювати?\n{describe(item, sources)}\n"
             f"({why}, тому питаю. Скасувати пізніше ніж за {cancel_h} год до гри може бути неможливо.)",
             [[("✅ Забронювати", f"b:{oid}"), ("Пропустити", f"s:{oid}")]])
         b["offers"][oid] = item
         quiet.add(day)
-    return quiet
+    return quiet | set(bot_days)
 
 
 # ---------------------------------------------------------------- Telegram buttons
@@ -1019,7 +1139,7 @@ def handle_callback(cq: dict, state: dict, cfg: dict, tz: ZoneInfo) -> None:
             return
         o["id"] = oid
         o["auto"] = False
-        ok, extra = do_book(o, sources, court_ids, tz)
+        ok, extra = do_book(o, sources, court_ids, tz, force=bool(o.get("force")))
         if ok:
             o["status"] = "booked"
             b["bookings"].append(dict(o, status="active", msg=mid))
@@ -1052,7 +1172,7 @@ def handle_callback(cq: dict, state: dict, cfg: dict, tz: ZoneInfo) -> None:
         x["status"] = "cancelled"
         b["skipped_days"].append(x["day"])  # не бронювати цей день знову автоматично
         tg_edit(mid, "🗑 Бронь скасовано\n" + describe(x, sources))
-        remove_calendar(x)
+        forget_game(state, x)
 
 
 def load_state() -> dict:
@@ -1226,7 +1346,7 @@ def collect_my_bookings(cfg: dict, tz: ZoneInfo) -> list[tuple[dict, dict, str]]
 
 
 PTMATES_URL = "https://ptmates.com"
-BLONIA_REFRESH_SEC = 3 * 3600  # як часто перечитувати броні Błonia (вхід через браузер, тож не частіше)
+BLONIA_REFRESH_SEC = 1800  # як часто перечитувати ваші броні Błonia (токен входу зберігається на добу)
 
 
 _PT_CSRF: list[str] = []
@@ -1326,14 +1446,39 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
     cache = pm.setdefault("blonia", {"ts": 0, "items": []})
     bot_new = any(x.get("src") == (tt_src or {}).get("short") and x.get("uuid") not in
                   {i["id"] for i in cache["items"]} for x in active_bookings(bstate(state), now))
+    dead = pm.setdefault("dead_blonia", {})  # "ДАТАTчас" скасованих броней Błonia -> день
+    today = now.date().isoformat()
+    for k in [k for k, d in dead.items() if d < today]:
+        dead.pop(k)
+    hidden_old = pm.get("hidden") or {}
+    for k in [k for k, d in hidden_old.items() if d < today]:
+        hidden_old.pop(k)
     if tt_src and os.environ.get("TWOJTENIS_LOGIN") and (time.time() - cache["ts"] > BLONIA_REFRESH_SEC or bot_new):
         try:
             c = Twojtenis(tt_src)
             c.login()
+            try:
+                mine = c.my_bookings()
+            except T4UError as exc:
+                if "HTTP 401" not in str(exc):
+                    raise
+                c.login(fresh=True)
+                mine = c.my_bookings()
+            old_items = list(cache["items"])
             cache["items"] = [{"id": str(b.get("id")), "day": str(b.get("date"))[:10],
                                "start": str(b.get("startTime"))[:5], "end": str(b.get("endTime"))[:5],
                                "court": b.get("locationName") or "", "price": b.get("price")}
-                              for b in c.my_bookings() if b.get("clubId") == tt_src["club_id"]]
+                              for b in mine if b.get("clubId") == tt_src["club_id"]]
+            alive_starts = {f"{i['day']}T{i['start']}" for i in cache["items"]}
+            alive_ids = {i["id"] for i in cache["items"]}
+            for i in old_items:  # бронь зникла з twojtenis (скасована) -> прибрати з календаря і PTmates
+                start = f"{i['day']}T{i['start']}"
+                if i["id"] not in alive_ids and start not in alive_starts and start > now.strftime("%Y-%m-%dT%H:%M"):
+                    dead[start] = i["day"]
+                    remove_calendar({"cal_uid": f"{blonia_uid(i['day'], to_min(i['start']))}@padel-monitor"})
+                    print(f"ptmates/blonia: бронь {start} {i['court']} скасовано - прибираю з календаря і PTmates")
+            for s in alive_starts:  # ту саму годину забронювали знову
+                dead.pop(s, None)
             cache["ts"] = time.time()
         except T4UError as exc:
             log(f"ptmates/blonia: {exc}")
@@ -1341,7 +1486,7 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
     existing = {(str(r.get("starts_at"))[:16], _norm(r.get("title"))) for r in data["reservations"]}
     for b in cache["items"]:
         start = f"{b['day']}T{b['start']}"
-        if b["id"] in created or datetime.fromisoformat(start).replace(tzinfo=tz) <= now:
+        if b["id"] in created or start in dead or datetime.fromisoformat(start).replace(tzinfo=tz) <= now:
             continue
         if any(s == start and "blonia" in t for s, t in existing):
             created[b["id"]] = "found"
@@ -1373,6 +1518,30 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
         if any(s in str(r.get("status") or "").upper() for s in ("CANCEL", "DELETED", "REJECT")):
             continue
         players = list(data.get("playersByReservationId", {}).get(rid) or [])
+        if "blonia" in _norm(r.get("title")) and str(r.get("starts_at"))[:16] in dead:
+            # бронь у Błonia скасовано; видалити гру PTmates не дає, тож ховаємо її і виходимо зі складу
+            hidden = pm.setdefault("hidden", {})
+            if rid in hidden:
+                continue
+            try:
+                res = _pt("POST", f"/api/reservations/{rid}/manage", {
+                    "players": [p for p in players if p != me], "is_public": False, "privacy_mode": "PERSONAL",
+                    "community_ids": [], "max_players": int(data.get("maxPlayersByReservationId", {}).get(rid) or 4),
+                    "invited_user_ids": [], "player_order": [f"pid:{p}" for p in players if p != me]})
+                if isinstance(res, dict) and res.get("ok") is False:
+                    raise T4UError(str(res.get("error") or res)[:200])
+                hidden[rid] = str(r.get("starts_at"))[:10]
+                changed = True
+                print(f"ptmates: гру Błonia {str(r.get('starts_at'))[:16]} приховано, вас прибрано зі складу")
+            except T4UError as exc:
+                log(f"ptmates/hide {rid[:8]}: {exc}")
+                try:
+                    _pt("POST", f"/my-games/owned/{rid}/remove-me")
+                    hidden[rid] = str(r.get("starts_at"))[:10]
+                    changed = True
+                except Exception as exc2:  # noqa: BLE001 - відповідь може бути не JSON
+                    log(f"ptmates/remove-me {rid[:8]}: {exc2}")
+            continue
         privacy = str(data.get("privacyByReservationId", {}).get(rid) or "PERSONAL").upper()
         from_t4u = str(r.get("source") or "").upper() == "API"
         want_public = from_t4u or "blonia" in _norm(r.get("title"))  # tenis4u і Blonia Sport -> публічні
@@ -1455,6 +1624,7 @@ def ptmates_sync() -> int:
     me = str(data.get("currentUserName") or "")
     seen: set[str] = set()
     changes: list[str] = []
+    games: list[dict] = []  # ваші живі майбутні ігри: бот за ними вирішує, бронювати сам чи лише запропонувати
     for r in data["reservations"]:
         try:
             start = datetime.fromisoformat(str(r["starts_at"])[:19]).replace(tzinfo=tz)
@@ -1471,6 +1641,8 @@ def ptmates_sync() -> int:
         status = str(r.get("status") or "").upper()
         part = str(r.get("participation_status") or "").upper()
         dead = any(s in status for s in ("CANCEL", "DELETED", "REJECT")) or part in ("DECLINED", "REJECTED", "LEFT", "REMOVED")
+        if "blonia" in _norm(r.get("title")) and f"{start:%Y-%m-%dT%H:%M}" in (pm.get("dead_blonia") or {}):
+            dead = True  # бронь у Błonia скасовано (гра в PTmates лишилась прихованою)
         club = str(r.get("title") or "Падел").strip()
         station = str(r.get("station_name") or "").strip()
         station = station[:1].upper() + station[1:]
@@ -1484,6 +1656,8 @@ def ptmates_sync() -> int:
                 changes.append(f"🗑 {label}")
             continue
         owner = str(r.get("owner_name") or "").strip()
+        games.append({"day": day, "start": start.strftime("%H:%M"), "title": club,
+                      "owner": owner, "mine": not owner or owner == me})
         note = []
         if owner and owner != me:
             note.append(f"Бронював: {owner}")
@@ -1508,6 +1682,7 @@ def ptmates_sync() -> int:
             icloud_cal.delete_event(f"{rid}@padel-monitor", cal)
             changes.append("🗑 гру прибрано з PTmates — видалено з календаря")
     pm["jar"] = dict(_PT_JAR)  # новіші cookie від сайту -> на наступний раз
+    pm["games"] = games
     save_state(state)
     for c in changes:  # без повідомлень у Telegram: лише в журнал
         print(f"ptmates: {c}")
@@ -1584,7 +1759,7 @@ def selftest() -> int:
     sent: list[str] = []
     booked: list[dict] = []
 
-    def fake_book(item, *_a):
+    def fake_book(item, *_a, **_k):
         booked.append(dict(item))
         item.update(uuid="test", cost=150.0, status="active")
         return True, ""
@@ -1598,14 +1773,14 @@ def selftest() -> int:
     os.environ.setdefault("TWOJTENIS_LOGIN", "test")
     os.environ["PADEL_SELFTEST"] = "1"
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    cfg["booking"]["max_active_auto"] = 10
+    cfg["booking"]["priority"] = ["Błonia", "PadelHouse", "Fame"]
     tz = ZoneInfo(cfg["timezone"])
     now = datetime(2026, 11, 20, 12, 0, tzinfo=tz)  # пт
     sources = {s["short"]: s for s in cfg["sources"]}
     H = 60
     blocks = [
-        {"day": "2026-11-23", "court": "Fame · Padel hala", "start": 18 * H, "end": 20 * H},       # пн, авто 2 год
-        {"day": "2026-11-23", "court": "PadelHouse · Padel 1", "start": 19 * H, "end": 21 * H},    # той самий день, пізніше
+        {"day": "2026-11-23", "court": "Fame · Padel hala", "start": 18 * H, "end": 20 * H},       # пн, раніше, але
+        {"day": "2026-11-23", "court": "PadelHouse · Padel 1", "start": 19 * H, "end": 21 * H},    # пріоритет у Padel House
         {"day": "2026-11-20", "court": "Fame · Padel hala", "start": 20 * H, "end": 21 * H + 30},  # 8 год -> питати, 1.5 год
         {"day": "2026-11-24", "court": "Błonia · Padel 1", "start": 18 * H, "end": 20 * H},        # twojtenis, авто
         {"day": "2026-11-25", "court": "PadelHouse · Padel 2", "start": 20 * H, "end": 23 * H},    # лише цілі години -> 20-22
@@ -1619,7 +1794,7 @@ def selftest() -> int:
     quiet = process(blocks, cfg, state, now, tz, sources, {})
     got = {x["day"]: (x["start"], x["end"], [s["court"] for s in segments_of(x)]) for x in booked}
     assert sorted(got) == ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"], got
-    assert got["2026-11-23"] == (18 * H, 20 * H, ["Fame · Padel hala"]), got
+    assert got["2026-11-23"] == (19 * H, 21 * H, ["PadelHouse · Padel 1"]), got
     assert got["2026-11-24"][2] == ["Błonia · Padel 1"], got
     assert got["2026-11-25"][:2] == (20 * H, 22 * H), got
     assert got["2026-11-26"] == (18 * H, 20 * H, ["Błonia · Padel 1", "Błonia · Padel 2"]), got
@@ -1632,9 +1807,52 @@ def selftest() -> int:
     n = len(sent)
     process(blocks, cfg, state, now, tz, sources, {})
     assert len(sent) == n and len(booked) == 5
-    ics = make_ics(booked[0] | {"uuid": "abc"}, sources["Fame"], tz, "Ціна: 150 zł").decode("utf-8")
+    ics = make_ics({"day": "2026-11-23", "start": 18 * H, "end": 20 * H, "court": "Fame · Padel hala",
+                    "src": "Fame", "uuid": "abc"}, sources["Fame"], tz, "Ціна: 150 zł").decode("utf-8")
     assert "DTSTART:20261123T170000Z" in ics and "DTEND:20261123T190000Z" in ics, ics  # 18:00 Варшава = 17:00 UTC
     assert "SUMMARY:Падел · Fame Sport Club · Padel hala" in ics and "TRIGGER:-PT2H" in ics, ics
+
+    # пріоритети і чужі ігри: 30.11 є автобронь у Fame, звільнилась Błonia -> Błonia бронюється, Fame скасовується;
+    # 01.12 у вас гра, яку бронював хтось інший -> лише пропозиція; 02.12 ваша власна гра -> нічого
+    global client_for
+    cancelled: list[str] = []
+
+    class FakeClient:
+        def login(self, *a, **k):
+            pass
+
+        def cancel(self, u):
+            cancelled.append(u)
+
+    client_for = lambda _src: FakeClient()  # noqa: E731
+    booked.clear()
+    sent.clear()
+    old = {"id": "x1", "day": "2026-11-30", "start": 18 * H, "end": 20 * H, "court": "Fame · Padel hala",
+           "src": "Fame", "uuid": "u1", "auto": True, "status": "active"}
+    blocks2 = [
+        {"day": "2026-11-30", "court": "Błonia · Padel 2", "start": 19 * H, "end": 21 * H},
+        {"day": "2026-11-30", "court": "PadelHouse · Padel 1", "start": 18 * H, "end": 20 * H},
+        {"day": "2026-12-01", "court": "Fame · Padel hala", "start": 18 * H, "end": 20 * H},
+        {"day": "2026-12-02", "court": "Fame · Padel hala", "start": 18 * H, "end": 20 * H},
+    ]
+    state2: dict = {"free": {f"{bl['day']}|{to_hm(t)}|{bl['court']}": "x" for bl in blocks2
+                             for t in range(bl["start"], bl["end"], 30)},
+                    "booking": {"bookings": [old], "seq": 100},
+                    "ptmates": {"games": [{"day": "2026-12-01", "start": "21:00", "owner": "Олег", "mine": False},
+                                          {"day": "2026-12-02", "start": "21:00", "owner": "", "mine": True}]}}
+    quiet2 = process(blocks2, cfg, state2, now, tz, sources, {})
+    assert [(x["day"], x["src"]) for x in booked] == [("2026-11-30", "Błonia")], booked
+    assert cancelled == ["u1"] and old["status"] == "replaced", (cancelled, old)
+    assert "2026-11-30|1080|" not in "".join(state2["booking"].get("failed", [])), state2["booking"]["failed"]
+    offers2 = list(state2["booking"]["offers"].values())
+    assert [(o["day"], o.get("force")) for o in offers2] == [("2026-12-01", True)], offers2
+    assert "бронював Олег" in sent[-1], sent
+    assert quiet2 >= {"2026-11-30", "2026-12-01", "2026-12-02"}, quiet2
+    assert any("Замість попередньої броні" in s for s in sent), sent
+    # повторно: Błonia вже найвищий пріоритет -> нічого нового
+    n = len(booked)
+    process(blocks2, cfg, state2, now, tz, sources, {})
+    assert len(booked) == n
     print("\n---\n".join(sent))
     print("selftest OK")
     return 0

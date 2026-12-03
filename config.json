@@ -61,6 +61,6 @@
     "min_minutes": 90,
     "min_segment_minutes": 60,
     "max_segments": 3,
-    "max_active_auto": 3
+    "priority": ["Błonia", "PadelHouse", "Fame"]
   }
 }
