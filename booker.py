@@ -697,9 +697,11 @@ def verify_bookings(b: dict, sources: dict, now: datetime, state: dict | None = 
     active = active_bookings(b, now)
     gone: list[dict] = []
     tt_mine = [x for x in active if (sources.get(x["src"]) or {}).get("type") == "twojtenis"]
-    if tt_mine and os.environ.get("TWOJTENIS_LOGIN"):
+    tt_gone = [x for x in b["bookings"] if x.get("status") == "gone" and x["day"] >= now.date().isoformat()
+               and (sources.get(x["src"]) or {}).get("type") == "twojtenis"]
+    if (tt_mine or tt_gone) and os.environ.get("TWOJTENIS_LOGIN"):
         try:
-            tc = Twojtenis(sources[tt_mine[0]["src"]])
+            tc = Twojtenis(sources[(tt_mine or tt_gone)[0]["src"]])
             tc.login()
             try:
                 items = tc.my_bookings()
@@ -709,7 +711,30 @@ def verify_bookings(b: dict, sources: dict, now: datetime, state: dict | None = 
                 tc.login(fresh=True)
                 items = tc.my_bookings()
             alive_tt = {str(it.get("id")) for it in items}
-            gone += [x for x in tt_mine if any(str(u) not in alive_tt for u in (x.get("uuids") or [x["uuid"]]))]
+
+            def tt_alive(x: dict) -> bool:
+                # id з відповіді на бронь і id у «моїх бронях» можуть різнитись -> звіряємо ще й день і час
+                if all(str(u) in alive_tt for u in (x.get("uuids") or [x["uuid"]])):
+                    return True
+                for s in segments_of(x):
+                    if not any(str(it.get("date"))[:10] == x["day"]
+                               and to_min(str(it.get("startTime") or "00:00")[:5]) < s["end"]
+                               and (to_min(str(it.get("endTime") or "00:00")[:5]) or 24 * 60) > s["start"]
+                               for it in items):
+                        return False
+                return True
+            if items:  # порожній список при наявних бронях бота - підозріло, нічого не знімаємо
+                gone += [x for x in tt_mine if not tt_alive(x)]
+            # броні, які раніше помилково вважались скасованими, а насправді активні -> повертаємо
+            for x in tt_gone:
+                if tt_alive(x):
+                    x["status"] = "active"
+                    if state is not None:
+                        ((state.get("ptmates") or {}).get("dead_blonia") or {}).pop(
+                            f"{x['day']}T{to_hm(x['start'])}", None)
+                    send_calendar(x, sources[x["src"]], now.tzinfo)
+                    tg_send(f"↩️ Помилка звірки: бронь насправді активна, повернув її в календар:\n"
+                            f"{describe(x, sources)}")
         except T4UError as exc:
             log(f"verify/twojtenis: {exc}")
     t4u_src = next((s for s in sources.values() if s.get("type") == "tenis4u" and s.get("enabled", True)), None)
