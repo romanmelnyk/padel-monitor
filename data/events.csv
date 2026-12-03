@@ -10501,3 +10501,7 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-12-03T00:06:00+01:00,2026-12-16,14:30,PadelHouse · Padel 3,taken,19584,6
 2026-12-03T00:06:00+01:00,2026-12-16,15:00,PadelHouse · Padel 3,taken,19614,6
 2026-12-03T00:06:00+01:00,2026-12-16,15:30,PadelHouse · Padel 3,taken,19644,6
+2026-12-03T01:51:00+01:00,2026-12-04,09:00,PadelHouse · Padel 3,freed,1869,
+2026-12-03T01:51:00+01:00,2026-12-04,09:30,PadelHouse · Padel 3,freed,1899,
+2026-12-03T01:51:00+01:00,2026-12-04,10:00,PadelHouse · Padel 3,freed,1929,
+2026-12-03T01:51:00+01:00,2026-12-04,10:30,PadelHouse · Padel 3,freed,1959,
