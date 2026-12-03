@@ -14,7 +14,7 @@
       "booking_url": "https://app.tenis4u.pl/court/104",
       "exclude_station_ids": [1197],
       "days_ahead": 30,
-      "min_interval_seconds": 900
+      "min_interval_seconds": 1800
     },
     {
       "type": "tenis4u",
@@ -28,7 +28,7 @@
       "booking_url": "https://app.tenis4u.pl/court/480",
       "days_ahead": 14,
       "booking_unit_minutes": 60,
-      "min_interval_seconds": 900
+      "min_interval_seconds": 1800
     },
     {
       "type": "twojtenis",
