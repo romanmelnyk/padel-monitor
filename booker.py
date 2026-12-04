@@ -1701,7 +1701,8 @@ def _my_games_cards() -> list[dict]:
         ma = re.search(r"/my-games/owned/([^/]+)/", action)
         card = page[max(prev, m.start() - 6000):m.start()]  # картка гри - HTML перед формою видалення
         prev = m.end()
-        iso = re.findall(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", card)
+        iso = (re.findall(r"data-starts?(?:-at)?=[\"'](\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", card)
+               or re.findall(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", card))
         near = card[-2500:]
         if not iso:  # дата словами: «вівторок, 8 грудня» … «21:30»
             plain = re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", card)))
