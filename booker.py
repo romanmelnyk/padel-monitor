@@ -1675,6 +1675,134 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
                   f"{'публічна, ' if want_public and privacy != 'PUBLIC' else ''}учасник {'додано' if me not in players else 'є'}")
         except T4UError as exc:
             log(f"ptmates/manage {rid[:8]}: {exc}")
+    try:
+        changed |= ptmates_orphans(data, state, cfg, tz)
+    except Exception as exc:  # noqa: BLE001 - не має ламати синхронізацію
+        log(f"ptmates/orphans: {type(exc).__name__}: {str(exc)[:200]}")
+    return changed
+
+
+def _my_games_cards() -> list[dict]:
+    """Ігри зі сторінки «Мої ігри», які можна видалити: [{rid, action, start, text, skeleton, attrs}]."""
+    import html as htmlmod
+    import re
+    req = urllib.request.Request(PTMATES_URL + "/my-games", headers={
+        "Cookie": _pt_cookie(), "User-Agent": "padel-slot-monitor/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        _pt_absorb(resp.headers)
+        page = resp.read().decode("utf-8", "replace")
+    out, prev = [], 0
+    for m in re.finditer(r"<form\b[^>]*>", page, re.I):
+        head = m.group(0)
+        if "js-confirm-delete-game" not in head:
+            continue
+        a = re.search(r'action=["\']([^"\']+)', head)
+        action = htmlmod.unescape(a.group(1)) if a else ""
+        ma = re.search(r"/my-games/owned/([^/]+)/", action)
+        card = page[max(prev, m.start() - 6000):m.start()]  # картка гри - HTML перед формою видалення
+        prev = m.end()
+        iso = re.findall(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", card)
+        near = card[-2500:]
+        if not iso:  # дата словами: «вівторок, 8 грудня» … «21:30»
+            plain = re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", card)))
+            months = {"січ": 1, "лют": 2, "берез": 3, "квіт": 4, "трав": 5, "черв": 6, "лип": 7, "серп": 8,
+                      "верес": 9, "жовт": 10, "листоп": 11, "груд": 12,
+                      "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
+                      "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+                      "sty": 1, "lut": 2, "kwi": 4, "maj": 5, "cze": 6, "lip": 7, "sie": 8, "wrz": 9,
+                      "paź": 10, "paz": 10, "lis": 11, "gru": 12}
+            dm = None
+            for mm in re.finditer(r"\b(\d{1,2})\s+([^\W\d_]{3,})", plain):
+                mon = next((n for p, n in months.items() if mm.group(2).lower().startswith(p)), 0)
+                if mon:
+                    dm = (int(mm.group(1)), mon, mm.end())
+            tm = re.findall(r"\b([01]\d|2[0-3]):([0-5]\d)\b", plain[dm[2]:]) if dm else []
+            if dm and tm:
+                today = date.today()
+                y = today.year + (1 if dm[1] < today.month - 1 else 0)
+                try:
+                    iso = [(date(y, dm[1], dm[0]).isoformat(), f"{tm[0][0]}:{tm[0][1]}")]
+                except ValueError:
+                    iso = []
+        text = re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", near))).strip()
+        out.append({
+            "rid": urllib.parse.unquote(ma.group(1)) if ma else "", "action": action,
+            "start": f"{iso[-1][0]}T{iso[-1][1]}" if iso else "",
+            "text": text,
+            # для діагностики без особистих даних: лише теги/класи і data-атрибути з датами
+            "skeleton": " ".join(f"{t}.{c.replace(' ', '.')}" for t, c in
+                                 re.findall(r"<(\w+)\b[^>]*?class=[\"']([^\"']*)[\"']", near))[-600:],
+            "attrs": {k: v for k, v in re.findall(r"(data-[\w-]+)=[\"']([^\"']*)[\"']", near)
+                      if re.search(r"\d{4}-\d{2}-\d{2}|\d{2}:\d{2}", v)},
+        })
+    return out
+
+
+def ptmates_orphans(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
+    """Ваші ігри, яких уже немає в календарі PTmates (бронь у клубі скасовано), але які лишились у «Мої ігри»
+    -> видаляємо. Лише майбутні ігри наших клубів, відсутні дві синхронізації поспіль, і лише якщо клуб
+    підтверджує, що активної броні на цей день немає."""
+    now = datetime.now(tz)
+    pm = state.setdefault("ptmates", {"hash": {}})
+    in_cal = {str(r.get("id")) for r in data["reservations"]}
+    horizon = max((str(r.get("starts_at"))[:16] for r in data["reservations"]), default="")
+    cards = _my_games_cards()
+    orphans = [c for c in cards if c["rid"] and c["rid"] not in in_cal]
+    seen = pm.setdefault("orphans", {})
+    for k in [k for k in seen if k not in {c["rid"] for c in orphans}]:
+        seen.pop(k)
+    diag = []
+    clubs = {"fame": "tenis4u", "padel house": "tenis4u", "blonia": "twojtenis"}
+    t4u_days: set[str] | None = None
+    changed = False
+    for c in orphans:
+        seen[c["rid"]] = seen.get(c["rid"], 0) + 1
+        club = next((k for k in clubs if k in _norm(c["text"])), "")
+        why = ""
+        if not c["start"]:
+            why = "не знайшов дату гри в картці"
+        elif not (now.strftime("%Y-%m-%dT%H:%M") < c["start"] <= horizon):
+            why = "гра не в майбутньому або поза періодом календаря"
+        elif not club:
+            why = "не наш клуб"
+        elif seen[c["rid"]] < 2:
+            why = "чекаю ще одну синхронізацію"
+        elif clubs[club] == "tenis4u":
+            if t4u_days is None:
+                src = next((s for s in cfg["sources"] if s.get("type") == "tenis4u" and s.get("enabled", True)), None)
+                if not src or not os.environ.get("TENIS4U_LOGIN"):
+                    t4u_days = {"?"}
+                else:
+                    cl = Tenis4u(src)
+                    cl.login()
+                    t4u_days = cl.my_days()
+            if "?" in t4u_days or c["start"][:10] in t4u_days:
+                why = "у tenis4u на цей день є активна бронь"
+        elif clubs[club] == "twojtenis":
+            if c["start"] in {f"{i['day']}T{i['start']}" for i in (pm.get("blonia") or {}).get("items", [])}:
+                why = "у Błonia ця бронь активна"
+        if not why:
+            if _pt_delete_game(c["rid"]):
+                changed = True
+                seen.pop(c["rid"], None)
+                print(f"ptmates: залишок скасованої гри {c['start']} ({club}) видалено")
+                why = "видалено"
+            else:
+                why = "видалити не вдалося"
+                warned = pm.setdefault("del_warned", {})
+                if c["rid"] not in warned:
+                    warned[c["rid"]] = c["start"][:10] or now.date().isoformat()
+                    tg_send(f"⚠️ PTmates: не вдалося видалити скасовану гру {c['start'].replace('T', ' ')}. "
+                            f"Видаліть вручну: Мої ігри → ⋯ → Видалити гру.")
+        print(f"ptmates/orphan {c['rid'][:12]} {c['start'] or '?'} {club or '?'}: {why}")
+        diag.append({"rid": c["rid"][:12], "start": c["start"], "club": club, "why": why,
+                     "skeleton": c["skeleton"], "attrs": c["attrs"]})
+    try:
+        (ROOT / "data" / "ptmates_diag.json").write_text(json.dumps(
+            {"ts": now.isoformat(timespec="minutes"), "cards": len(cards), "orphans": diag},
+            ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    except OSError:
+        pass
     return changed
 
 
