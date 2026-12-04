@@ -1,6 +1,6 @@
 {
- "ts": "2026-12-04T11:02+01:00",
- "cards": 74,
+ "ts": "2026-12-04T11:37+01:00",
+ "cards": 73,
  "orphans": [
   {
    "rid": "ae9a01ae-95e",
@@ -891,19 +891,6 @@
     "data-end": "2026-12-03T22:00:00",
     "data-starts-at": "2026-12-03T21:00:00",
     "data-ends-at": "2026-12-03T22:00:00"
-   }
-  },
-  {
-   "rid": "eedba478-85b",
-   "start": "2026-12-08T21:30",
-   "club": "fame",
-   "why": "видалено",
-   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting.is-cancelled div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.mg-pill-cancelled span.mg-players span.mg-dots i.on i.on i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item.js-remove-me-btn button.mg-menu-item.js-add-calendar a.mg-menu-item",
-   "attrs": {
-    "data-start": "2026-12-08T21:30:00",
-    "data-end": "2026-12-08T23:00:00",
-    "data-starts-at": "2026-12-08T21:30:00",
-    "data-ends-at": "2026-12-08T23:00:00"
    }
   }
  ]
