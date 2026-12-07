@@ -12727,3 +12727,17 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-12-07T11:22:00+01:00,2026-12-08,21:30,Błonia · Padel 4,taken,2048,135
 2026-12-07T11:22:00+01:00,2026-12-08,22:00,Błonia · Padel 4,taken,2078,135
 2026-12-07T11:22:00+01:00,2026-12-08,22:30,Błonia · Padel 4,taken,2108,135
+2026-12-07T11:32:00+01:00,2026-12-07,11:30,Błonia · Padel 1,expired,0,10772
+2026-12-07T11:32:00+01:00,2026-12-07,11:30,Błonia · Padel 2,expired,0,10772
+2026-12-07T11:32:00+01:00,2026-12-07,11:30,Błonia · Padel 3,expired,0,10772
+2026-12-07T11:32:00+01:00,2026-12-07,11:30,Błonia · Padel 4,expired,0,10772
+2026-12-07T11:37:00+01:00,2026-12-07,15:00,PadelHouse · Padel 4 Bozza,taken,203,1319
+2026-12-07T11:37:00+01:00,2026-12-07,15:30,PadelHouse · Padel 4 Bozza,taken,233,1319
+2026-12-07T11:37:00+01:00,2026-12-20,15:00,PadelHouse · Padel 2 Oshee,taken,18923,697
+2026-12-07T11:37:00+01:00,2026-12-20,15:00,PadelHouse · Padel 4 Bozza,taken,18923,697
+2026-12-07T11:37:00+01:00,2026-12-20,15:30,PadelHouse · Padel 2 Oshee,taken,18953,697
+2026-12-07T11:37:00+01:00,2026-12-20,15:30,PadelHouse · Padel 4 Bozza,taken,18953,697
+2026-12-07T11:37:00+01:00,2026-12-20,16:00,PadelHouse · Padel 2 Oshee,taken,18983,697
+2026-12-07T11:37:00+01:00,2026-12-20,16:00,PadelHouse · Padel 4 Bozza,taken,18983,697
+2026-12-07T11:37:00+01:00,2026-12-20,16:30,PadelHouse · Padel 2 Oshee,taken,19013,697
+2026-12-07T11:37:00+01:00,2026-12-20,16:30,PadelHouse · Padel 4 Bozza,taken,19013,697
