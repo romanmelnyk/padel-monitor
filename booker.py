@@ -1394,6 +1394,9 @@ _PT_JAR: dict[str, str] = {}  # поточні cookie PTmates (як у брау�
 
 
 def _parse_cookie_header(s: str) -> dict[str, str]:
+    s = s.strip()
+    if s and "=" not in s.rstrip("="):  # у секрет вставлено лише значення куки -> це кука session
+        return {"session": s}
     out = {}
     for part in s.replace("\n", ";").split(";"):
         if "=" in part:
