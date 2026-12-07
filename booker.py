@@ -2165,6 +2165,25 @@ if __name__ == "__main__":
         sys.exit(sync_calendar())
     elif cmd == "ptmates-sync":  # ігри з PTmates -> календар iCloud
         sys.exit(ptmates_sync())
+    elif cmd == "ptmates-check":  # чи діє кука із секрету PTMATES_COOKIE (значення не друкуються)
+        _PT_JAR.clear()
+        _PT_JAR.update(_parse_cookie_header(os.environ.get("PTMATES_COOKIE", "")))
+        print(f"кука з секрету: назви {sorted(_PT_JAR)}")
+
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        _req = urllib.request.Request(f"{PTMATES_URL}/api/calendar/bootstrap", headers={
+            "Cookie": _pt_cookie(), "Accept": "application/json", "User-Agent": "padel-slot-monitor/1.0"})
+        try:
+            _resp = urllib.request.build_opener(_NoRedirect).open(_req, timeout=60)
+            _code, _hdrs = _resp.status, _resp.headers
+        except urllib.error.HTTPError as _exc:
+            _code, _hdrs = _exc.code, _exc.headers
+        print(f"bootstrap: HTTP {_code}")
+        for _sc in _hdrs.get_all("Set-Cookie") or []:  # лише назва і атрибути (термін дії), без значення
+            _name = _sc.split("=", 1)[0]
+            print(f"Set-Cookie {_name}: {';'.join(_sc.split(';')[1:]).strip()}")
     elif cmd == "ics":  # лише файл календаря для вже існуючої броні: ics <short> "<корт>" YYYY-MM-DD HH:MM HH:MM
         _cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         _short, _court, _day, _st, _en = sys.argv[2:7]
