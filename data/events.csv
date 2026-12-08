@@ -13674,3 +13674,11 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-12-08T22:09:00+01:00,2026-12-09,21:00,PadelHouse · Padel 1 Noho,taken,1371,120
 2026-12-08T22:09:00+01:00,2026-12-09,21:30,PadelHouse · Padel 1 Noho,taken,1401,120
 2026-12-08T22:39:00+01:00,2026-12-08,22:30,Fame · Padel hala,expired,0,7199
+2026-12-08T23:09:00+01:00,2026-12-09,14:00,PadelHouse · Padel 1 Noho,freed,891,
+2026-12-08T23:09:00+01:00,2026-12-09,14:30,PadelHouse · Padel 1 Noho,freed,921,
+2026-12-08T23:09:00+01:00,2026-12-08,23:00,PadelHouse · Padel 3,expired,0,20108
+2026-12-08T23:09:00+01:00,2026-12-08,23:00,PadelHouse · Padel 4 Bozza,expired,0,20108
+2026-12-08T23:09:00+01:00,2026-12-08,23:30,PadelHouse · Padel 3,taken,21,20108
+2026-12-08T23:09:00+01:00,2026-12-08,23:30,PadelHouse · Padel 4 Bozza,taken,21,20108
+2026-12-08T23:09:00+01:00,2026-12-09,14:00,PadelHouse · Padel 3,taken,891,1410
+2026-12-08T23:09:00+01:00,2026-12-09,14:30,PadelHouse · Padel 3,taken,921,1410
