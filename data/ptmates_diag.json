@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-08T20:39+01:00",
+ "ts": "2026-12-08T21:14+01:00",
  "cards": 77,
  "orphans": [
   {
@@ -902,6 +902,17 @@
    "attrs": {
     "data-starts-at": "2026-12-07T20:00:00",
     "data-ends-at": "2026-12-07T22:00:00"
+   }
+  },
+  {
+   "rid": "local-6f5ddb",
+   "start": "2026-12-08T19:00",
+   "club": "blonia",
+   "why": "гра не в майбутньому або поза періодом календаря",
+   "skeleton": "div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta div.mg-item-foot span.pill.success span.mg-players span.mg-dots i.on i.on i.on i.on span.mg-price a.mg-score-btn.mg-past-only details.mg-menu div.mg-menu-list button.mg-menu-item.js-remove-me-btn button.mg-menu-item.edit-owned-game-btn button.mg-menu-item.js-add-calendar a.mg-menu-item",
+   "attrs": {
+    "data-starts-at": "2026-12-08T19:00:00",
+    "data-ends-at": "2026-12-08T21:00:00"
    }
   }
  ]
