@@ -13846,3 +13846,8 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-12-09T07:01:00+01:00,2026-12-09,07:00,Błonia · Padel 2,expired,0,10501
 2026-12-09T07:01:00+01:00,2026-12-09,07:00,Błonia · Padel 3,expired,0,10501
 2026-12-09T07:01:00+01:00,2026-12-09,07:00,Błonia · Padel 4,expired,0,10501
+2026-12-09T07:06:00+01:00,2026-12-09,07:00,Fame · Padel hala,expired,0,2277
+2026-12-09T07:06:00+01:00,2026-12-09,07:00,PadelHouse · Padel 2 Oshee,expired,0,19145
+2026-12-09T07:06:00+01:00,2026-12-09,07:00,PadelHouse · Padel 4 Bozza,expired,0,19145
+2026-12-09T07:06:00+01:00,2026-12-09,07:30,PadelHouse · Padel 2 Oshee,taken,24,19145
+2026-12-09T07:06:00+01:00,2026-12-09,07:30,PadelHouse · Padel 4 Bozza,taken,24,19145
