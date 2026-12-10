@@ -1,6 +1,6 @@
 {
- "ts": "2026-12-10T20:32+01:00",
- "cards": 78,
+ "ts": "2026-12-10T21:07+01:00",
+ "cards": 80,
  "orphans": [
   {
    "rid": "ae9a01ae-95e",
@@ -380,19 +380,6 @@
    }
   },
   {
-   "rid": "a56db5f6-b06",
-   "start": "2026-05-29T20:00",
-   "club": "padel house",
-   "why": "гра не в майбутньому або поза періодом календаря",
-   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.confirmed span.mg-players span.mg-dots i. i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item button.mg-menu-item.js-add-calendar a.mg-menu-item",
-   "attrs": {
-    "data-start": "2026-05-29T20:00:00",
-    "data-end": "2026-05-29T22:00:00",
-    "data-starts-at": "2026-05-29T20:00:00",
-    "data-ends-at": "2026-05-29T22:00:00"
-   }
-  },
-  {
    "rid": "829f4f85-64e",
    "start": "2026-05-29T20:00",
    "club": "padel house",
@@ -406,7 +393,20 @@
    }
   },
   {
-   "rid": "85e29481-2db",
+   "rid": "a56db5f6-b06",
+   "start": "2026-05-29T20:00",
+   "club": "padel house",
+   "why": "гра не в майбутньому або поза періодом календаря",
+   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.confirmed span.mg-players span.mg-dots i. i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item button.mg-menu-item.js-add-calendar a.mg-menu-item",
+   "attrs": {
+    "data-start": "2026-05-29T20:00:00",
+    "data-end": "2026-05-29T22:00:00",
+    "data-starts-at": "2026-05-29T20:00:00",
+    "data-ends-at": "2026-05-29T22:00:00"
+   }
+  },
+  {
+   "rid": "5dba2301-b01",
    "start": "2026-05-29T22:00",
    "club": "padel house",
    "why": "гра не в майбутньому або поза періодом календаря",
@@ -419,7 +419,7 @@
    }
   },
   {
-   "rid": "5dba2301-b01",
+   "rid": "85e29481-2db",
    "start": "2026-05-29T22:00",
    "club": "padel house",
    "why": "гра не в майбутньому або поза періодом календаря",
@@ -818,11 +818,11 @@
    }
   },
   {
-   "rid": "720477ac-085",
+   "rid": "e2f7b2a8-50a",
    "start": "2026-11-27T21:00",
    "club": "padel house",
    "why": "гра не в майбутньому або поза періодом календаря",
-   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting.is-cancelled div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.mg-pill-cancelled span.mg-players span.mg-dots i.on i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item.js-remove-me-btn button.mg-menu-item.js-add-calendar a.mg-menu-item",
+   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting.is-cancelled div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.mg-pill-cancelled span.mg-players span.mg-dots i. i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item button.mg-menu-item.js-add-calendar a.mg-menu-item",
    "attrs": {
     "data-start": "2026-11-27T21:00:00",
     "data-end": "2026-11-27T23:00:00",
@@ -831,11 +831,11 @@
    }
   },
   {
-   "rid": "e2f7b2a8-50a",
+   "rid": "720477ac-085",
    "start": "2026-11-27T21:00",
    "club": "padel house",
    "why": "гра не в майбутньому або поза періодом календаря",
-   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting.is-cancelled div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.mg-pill-cancelled span.mg-players span.mg-dots i. i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item button.mg-menu-item.js-add-calendar a.mg-menu-item",
+   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting.is-cancelled div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.mg-pill-cancelled span.mg-players span.mg-dots i.on i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item.js-remove-me-btn button.mg-menu-item.js-add-calendar a.mg-menu-item",
    "attrs": {
     "data-start": "2026-11-27T21:00:00",
     "data-end": "2026-11-27T23:00:00",
@@ -913,6 +913,32 @@
    "attrs": {
     "data-starts-at": "2026-12-08T19:00:00",
     "data-ends-at": "2026-12-08T21:00:00"
+   }
+  },
+  {
+   "rid": "c8d44c1f-a22",
+   "start": "2026-12-23T21:00",
+   "club": "padel house",
+   "why": "чекаю ще одну синхронізацію",
+   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.confirmed span.mg-players span.mg-dots i. i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item button.mg-menu-item.js-add-calendar a.mg-menu-item",
+   "attrs": {
+    "data-start": "2026-12-23T21:00:00",
+    "data-end": "2026-12-23T22:00:00",
+    "data-starts-at": "2026-12-23T21:00:00",
+    "data-ends-at": "2026-12-23T22:00:00"
+   }
+  },
+  {
+   "rid": "4b8ce979-fbc",
+   "start": "2026-12-23T22:00",
+   "club": "padel house",
+   "why": "чекаю ще одну синхронізацію",
+   "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.confirmed span.mg-players span.mg-dots i. i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item button.mg-menu-item.js-add-calendar a.mg-menu-item",
+   "attrs": {
+    "data-start": "2026-12-23T22:00:00",
+    "data-end": "2026-12-23T23:00:00",
+    "data-starts-at": "2026-12-23T22:00:00",
+    "data-ends-at": "2026-12-23T23:00:00"
    }
   }
  ]
