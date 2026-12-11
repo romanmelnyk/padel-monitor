@@ -1,5 +1,5 @@
 {
- "ts": "2026-12-11T00:41+01:00",
+ "ts": "2026-12-11T01:16+01:00",
  "cards": 81,
  "orphans": [
   {
@@ -919,7 +919,7 @@
    "rid": "be4f51f2-59d",
    "start": "2026-12-18T18:00",
    "club": "padel house",
-   "why": "чекаю ще одну синхронізацію",
+   "why": "видалено",
    "skeleton": "button.mg-menu-item.is-danger article.mg-item.mg-kind-hosting.is-cancelled div.mg-when span.mg-when-time.js-time-label span.mg-when-dur.js-duration-label div.mg-item-body div.mg-item-head a.mg-item-title span.mg-role div.mg-item-meta a.mg-item-club div.mg-item-foot span.pill.mg-pill-cancelled span.mg-players span.mg-dots i.on i. i. i. span.mg-price details.mg-menu div.mg-menu-list button.mg-menu-item.js-remove-me-btn button.mg-menu-item.js-add-calendar a.mg-menu-item",
    "attrs": {
     "data-start": "2026-12-18T18:00:00",
