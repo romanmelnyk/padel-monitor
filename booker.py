@@ -1577,6 +1577,7 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
         except T4UError as exc:
             log(f"ptmates/blonia: {exc}")
     created = pm.setdefault("created", {})  # twojtenis id -> так, гру в PTmates уже створено
+    just_made: set[str] = set()  # початки ігор Błonia, створених у цьому запуску
     existing = {(str(r.get("starts_at"))[:16], _norm(r.get("title"))) for r in data["reservations"]}
     for b in cache["items"]:
         start = f"{b['day']}T{b['start']}"
@@ -1591,6 +1592,7 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
                                               "duration_minutes": str(dur), "price": str(b.get("price") or ""),
                                               "club_id": None})
             created[b["id"]] = "created"
+            just_made.add(start)
             changed = True
             print(f"ptmates: створено гру Błonia {start} {b['court']}")
         except T4UError as exc:
@@ -1599,6 +1601,12 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
         data.update(_pt("GET", "/api/calendar/bootstrap"))
 
     # --- публічність і участь
+    first_had = "had_me" not in pm
+    had_me = pm.setdefault("had_me", {})  # ігри, де ви вже були в складі -> день
+    left = pm.setdefault("left", {})  # ігри, з яких ви вийшли самі -> день (бот вас туди не повертає)
+    for d in (had_me, left):
+        for k in [k for k, v in d.items() if v < today]:
+            d.pop(k)
     for r in data["reservations"]:
         rid = str(r.get("id"))
         if str(r.get("ends_at", ""))[:19] <= now.strftime("%Y-%m-%dT%H:%M:%S"):
@@ -1655,6 +1663,17 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
         privacy = str(data.get("privacyByReservationId", {}).get(rid) or "PERSONAL").upper()
         from_t4u = str(r.get("source") or "").upper() == "API"
         want_public = from_t4u or "blonia" in _norm(r.get("title"))  # tenis4u і Blonia Sport -> публічні
+        # вас додаємо в гру лише один раз: якщо ви вже були в складі і вийшли - більше не додаємо
+        # (при першому запуску цієї перевірки ігри, де вас зараз немає, теж вважаються «вийшли»)
+        if me in players:
+            had_me[rid] = str(r.get("starts_at"))[:10]
+        elif rid in had_me or (first_had and str(r.get("starts_at"))[:16] not in just_made):
+            had_me[rid] = str(r.get("starts_at"))[:10]
+            if rid not in left:
+                print(f"ptmates: {r.get('title')} {str(r.get('starts_at'))[:16]}: ви вийшли зі складу - не додаю")
+            left[rid] = str(r.get("starts_at"))[:10]
+        if rid in left and me not in players:
+            continue
         if me in players and (privacy == "PUBLIC" or not want_public):
             continue
         invites = data.get("invitesByReservationId", {}).get(rid) or []
