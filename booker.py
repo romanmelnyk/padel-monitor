@@ -734,6 +734,8 @@ def verify_bookings(b: dict, sources: dict, now: datetime, state: dict | None = 
             for x in tt_gone:
                 if tt_alive(x):
                     x["status"] = "active"
+                    if x["day"] in b.get("skipped_days", []):
+                        b["skipped_days"].remove(x["day"])
                     if state is not None:
                         ((state.get("ptmates") or {}).get("dead_blonia") or {}).pop(
                             f"{x['day']}T{to_hm(x['start'])}", None)
@@ -788,9 +790,11 @@ def verify_bookings(b: dict, sources: dict, now: datetime, state: dict | None = 
         log(f"verify: {exc}")
     for x in gone:
         x["status"] = "gone"
+        if x["day"] not in b["skipped_days"]:
+            b["skipped_days"].append(x["day"])  # скасували в застосунку клубу -> цей день більше не бронюємо
         forget_game(state, x)
         pt = "; з PTmates приберу протягом 30 хв" if "blonia" in _norm(x.get("src", "")) else ""
-        tg_send(f"ℹ️ Бронь більше не активна (скасована клубом або вами), прибрав з календаря{pt}:\n"
+        tg_send(f"ℹ️ Бронь більше не активна (скасована клубом або вами), прибрав з календаря{pt}. Цей день більше не бронюю сам:\n"
                 f"{describe(x, sources)}")
 
 
@@ -1040,6 +1044,9 @@ def process(blocks: list[dict], cfg: dict, state: dict, now: datetime, tz: ZoneI
     # прибираємо старе
     b["offers"] = {k: o for k, o in b["offers"].items() if o["day"] >= today}
     b["skipped_days"] = [d for d in b["skipped_days"] if d >= today]
+    for x in b["bookings"]:  # бронь скасовано в застосунку клубу -> день не бронюємо знову
+        if x.get("status") == "gone" and x["day"] >= today and x["day"] not in b["skipped_days"]:
+            b["skipped_days"].append(x["day"])
     b["failed"] = [k for k in b["failed"] if k[:10] >= today]
     b["bookings"] = [x for x in b["bookings"] if x["day"] >= (now.date() - timedelta(days=7)).isoformat()]
 
