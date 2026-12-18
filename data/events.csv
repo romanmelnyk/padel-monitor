@@ -18681,3 +18681,7 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-12-18T15:38:00+01:00,2026-12-19,15:30,Fame · Padel hala,taken,1432,121
 2026-12-18T15:38:00+01:00,2026-12-23,21:00,PadelHouse · Padel 3,taken,7522,151
 2026-12-18T15:38:00+01:00,2026-12-23,21:30,PadelHouse · Padel 3,taken,7552,151
+2026-12-18T16:08:00+01:00,2026-12-18,16:00,PadelHouse · Padel 2 Oshee,expired,0,1530
+2026-12-18T16:08:00+01:00,2026-12-18,16:00,PadelHouse · Padel 3,expired,0,1621
+2026-12-18T16:08:00+01:00,2026-12-18,16:30,PadelHouse · Padel 2 Oshee,taken,22,1530
+2026-12-18T16:08:00+01:00,2026-12-18,16:30,PadelHouse · Padel 3,taken,22,1621
