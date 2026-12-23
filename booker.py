@@ -1532,7 +1532,7 @@ def _norm(s: str) -> str:
 
 def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
     """1) броні Błonia -> ігри в PTmates («Blonia Sport», без клубу);
-    2) ігри з tenis4u, якими ви керуєте, -> публічні; 3) у всі ваші ігри додає вас учасником.
+    2) ігри з tenis4u, якими ви керуєте, -> публічні; вас у гри не додає.
     Повертає True, якщо щось змінив (тоді календар треба перечитати)."""
     me = str(data.get("currentUserContactId") or "")
     if not me:
@@ -1608,12 +1608,8 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
         data.update(_pt("GET", "/api/calendar/bootstrap"))
 
     # --- публічність і участь
-    first_had = "had_me" not in pm
-    had_me = pm.setdefault("had_me", {})  # ігри, де ви вже були в складі -> день
-    left = pm.setdefault("left", {})  # ігри, з яких ви вийшли самі -> день (бот вас туди не повертає)
-    for d in (had_me, left):
-        for k in [k for k, v in d.items() if v < today]:
-            d.pop(k)
+    pm.pop("had_me", None)
+    pm.pop("left", None)
     for r in data["reservations"]:
         rid = str(r.get("id"))
         if str(r.get("ends_at", ""))[:19] <= now.strftime("%Y-%m-%dT%H:%M:%S"):
@@ -1670,24 +1666,14 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
         privacy = str(data.get("privacyByReservationId", {}).get(rid) or "PERSONAL").upper()
         from_t4u = str(r.get("source") or "").upper() == "API"
         want_public = from_t4u or "blonia" in _norm(r.get("title"))  # tenis4u і Blonia Sport -> публічні
-        # вас додаємо в гру лише один раз: якщо ви вже були в складі і вийшли - більше не додаємо
-        # (при першому запуску цієї перевірки ігри, де вас зараз немає, теж вважаються «вийшли»)
-        if me in players:
-            had_me[rid] = str(r.get("starts_at"))[:10]
-        elif rid in had_me or (first_had and str(r.get("starts_at"))[:16] not in just_made):
-            had_me[rid] = str(r.get("starts_at"))[:10]
-            if rid not in left:
-                print(f"ptmates: {r.get('title')} {str(r.get('starts_at'))[:16]}: ви вийшли зі складу - не додаю")
-            left[rid] = str(r.get("starts_at"))[:10]
-        if rid in left and me not in players:
-            continue
-        if me in players and (privacy == "PUBLIC" or not want_public):
+        # склад гри бот не змінює (вас у гри не додає): лише робить ігри tenis4u і Blonia публічними
+        if privacy == "PUBLIC" or not want_public:
             continue
         invites = data.get("invitesByReservationId", {}).get(rid) or []
         order = list(data.get("playerOrderByReservationId", {}).get(rid) or [f"pid:{p}" for p in players])
         new_privacy = "PUBLIC" if want_public else privacy
         body = {
-            "players": [me] + [p for p in players if p != me],
+            "players": players,
             "is_public": new_privacy == "PUBLIC",
             "privacy_mode": new_privacy,
             "community_ids": [] if new_privacy != "COMMUNITY" else
@@ -1695,13 +1681,13 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
             "max_players": int(data.get("maxPlayersByReservationId", {}).get(rid) or 4),
             "invited_user_ids": [i["user_id"] for i in invites if i.get("user_id")
                                  and str(i.get("status") or "").upper() not in ("DECLINED", "CANCELED")],
-            "player_order": [f"pid:{me}"] + [k for k in order if k != f"pid:{me}"],
+            "player_order": order,
         }
         try:
             _pt("POST", f"/api/reservations/{rid}/manage", body)
             changed = True
             print(f"ptmates: {r.get('title')} {str(r.get('starts_at'))[:16]}: "
-                  f"{'публічна, ' if want_public and privacy != 'PUBLIC' else ''}учасник {'додано' if me not in players else 'є'}")
+                  f"зроблено публічною")
         except T4UError as exc:
             log(f"ptmates/manage {rid[:8]}: {exc}")
     try:
