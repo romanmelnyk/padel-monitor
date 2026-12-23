@@ -21337,3 +21337,15 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2026-12-23T12:08:00+01:00,2026-12-25,17:30,PadelHouse · Padel 3,freed,3202,
 2026-12-23T12:08:00+01:00,2026-12-25,18:00,PadelHouse · Padel 3,freed,3232,
 2026-12-23T12:08:00+01:00,2026-12-25,18:30,PadelHouse · Padel 3,freed,3262,
+2026-12-23T12:38:00+01:00,2026-12-23,21:00,PadelHouse · Padel 2 Oshee,freed,502,
+2026-12-23T12:38:00+01:00,2026-12-23,21:30,PadelHouse · Padel 2 Oshee,freed,532,
+2026-12-23T12:38:00+01:00,2026-12-23,22:00,PadelHouse · Padel 2 Oshee,freed,562,
+2026-12-23T12:38:00+01:00,2026-12-23,22:30,PadelHouse · Padel 2 Oshee,freed,592,
+2026-12-23T12:38:00+01:00,2026-12-23,23:00,PadelHouse · Padel 2 Oshee,freed,622,
+2026-12-23T12:38:00+01:00,2026-12-23,23:30,PadelHouse · Padel 2 Oshee,freed,652,
+2026-12-23T12:38:00+01:00,2026-12-23,20:00,PadelHouse · Padel 3,taken,442,1045
+2026-12-23T12:38:00+01:00,2026-12-23,20:30,PadelHouse · Padel 3,taken,472,1045
+2026-12-23T12:38:00+01:00,2026-12-23,21:00,PadelHouse · Padel 1 Noho,taken,502,1075
+2026-12-23T12:38:00+01:00,2026-12-23,21:30,PadelHouse · Padel 1 Noho,taken,532,1075
+2026-12-23T12:38:00+01:00,2026-12-23,22:00,PadelHouse · Padel 3,taken,562,1410
+2026-12-23T12:38:00+01:00,2026-12-23,22:30,PadelHouse · Padel 3,taken,592,1410
