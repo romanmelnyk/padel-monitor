@@ -1393,137 +1393,90 @@ def collect_my_bookings(cfg: dict, tz: ZoneInfo) -> list[tuple[dict, dict, str]]
 
 
 PTMATES_URL = "https://ptmates.com"
+PTMATES_API = PTMATES_URL + "/api/v2"
 BLONIA_REFRESH_SEC = 1800  # як часто перечитувати ваші броні Błonia (токен входу зберігається на добу)
+CALENDAR_DAYS = 60  # на скільки днів уперед читати календар PTmates
 
 
-_PT_CSRF: list[str] = []
-_PT_JAR: dict[str, str] = {}  # поточні cookie PTmates (як у браузері)
+class PTAuthError(T4UError):
+    """PTmates не приймає ключ або токен (401)."""
 
 
-def _parse_cookie_header(s: str) -> dict[str, str]:
-    s = s.strip()
-    if s and "=" not in s.rstrip("="):  # у секрет вставлено лише значення куки -> це кука session
-        return {"session": s}
-    out = {}
-    for part in s.replace("\n", ";").split(";"):
-        if "=" in part:
-            k, v = part.strip().split("=", 1)
-            if k.strip():
-                out[k.strip()] = v.strip()
-    return out
+_PT_TOKEN: list = []  # [токен доступу, коли закінчується (time.time())]
 
 
-def _pt_jar_init(pm: dict) -> None:
-    """Cookie з секрету PTMATES_COOKIE + новіші, які сайт видав раніше (зберігаються в стані).
-    Якщо ви оновили секрет, беремо його, а не старі збережені."""
-    import hashlib
-    secret = os.environ.get("PTMATES_COOKIE", "").strip()
-    sh = hashlib.sha1(secret.encode()).hexdigest()
-    _PT_JAR.clear()
-    _PT_JAR.update(_parse_cookie_header(secret))
-    if pm.get("secret_hash") == sh:
-        _PT_JAR.update(pm.get("jar") or {})
-    pm["secret_hash"] = sh
-
-
-def _pt_cookie() -> str:
-    return "; ".join(f"{k}={v}" for k, v in _PT_JAR.items())
-
-
-def _pt_absorb(headers) -> None:
-    """Сайт видав нові cookie (Set-Cookie) -> запам'ятовуємо, як браузер."""
-    for sc in headers.get_all("Set-Cookie") or []:
-        first, *attrs = sc.split(";")
-        if "=" not in first:
-            continue
-        k, v = first.strip().split("=", 1)
-        low = ";".join(attrs).lower()
-        if not v or "max-age=0" in low or "expires=thu, 01 jan 1970" in low:
-            _PT_JAR.pop(k, None)
-        else:
-            _PT_JAR[k] = v
-
-
-def _pt_csrf() -> str:
-    """CSRF-токен, який сайт кладе в <meta name="csrf-token"> (так само робить сам браузер)."""
-    if not _PT_CSRF:
-        import re
-        req = urllib.request.Request(PTMATES_URL + "/calendar", headers={
-            "Cookie": _pt_cookie(), "User-Agent": "padel-slot-monitor/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            _pt_absorb(resp.headers)
-            html = resp.read().decode("utf-8", "replace")
-        m = re.search(r'<meta[^>]+name=["\']csrf-token["\'][^>]+content=["\']([^"\']+)', html) or \
-            re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+name=["\']csrf-token', html)
-        _PT_CSRF.append(m.group(1) if m else "")
-    return _PT_CSRF[0]
-
-
-def _pt(method: str, path: str, body=None):
-    """Запит до PTmates з вашою сесією (секрет PTMATES_COOKIE)."""
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "padel-slot-monitor/1.0"}
-    if method != "GET":
-        headers.update({"X-CSRF-Token": _pt_csrf(), "Origin": PTMATES_URL, "Referer": f"{PTMATES_URL}/calendar"})
-    headers["Cookie"] = _pt_cookie()
-    req = urllib.request.Request(PTMATES_URL + path, data=data, method=method, headers=headers)
+def _pt_raw(method: str, path: str, body=None, query: dict | None = None, auth: bool = True,
+            headers: dict | None = None):
+    """Запит до API PTmates (/api/v2). Помилки: PTAuthError (401) або T4UError."""
+    url = PTMATES_API + path + ("?" + urllib.parse.urlencode(query) if query else "")
+    hdrs = {"Accept": "application/json", "User-Agent": "padel-slot-monitor/1.0"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
+    if auth:
+        hdrs["Authorization"] = f"Bearer {_pt_token()}"
+    hdrs.update(headers or {})
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:  # PTmates інколи відповідає повільно
-            _pt_absorb(resp.headers)
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
-        raise T4UError(f"PTmates HTTP {exc.code} {method} {path}: {exc.read()[:200]!r}") from None
+        txt = exc.read()[:400].decode("utf-8", "replace")
+        try:
+            code = str(json.loads(txt)["error"]["code"])
+        except (ValueError, KeyError, TypeError):
+            code = ""
+        if exc.code == 401:
+            raise PTAuthError(f"PTmates 401 {code} {method} {path}") from None
+        raise T4UError(f"PTmates HTTP {exc.code} {code} {method} {path}: {txt[:200]}") from None
     return json.loads(raw) if raw.strip() else {}
 
 
-def _pt_delete_forms(rid: str) -> list[tuple[str, dict]]:
-    """Форми «Видалити гру» для гри rid зі сторінки «Мої ігри»: [(адреса, приховані поля)]."""
-    import html as htmlmod
-    import re
-    req = urllib.request.Request(PTMATES_URL + "/my-games", headers={
-        "Cookie": _pt_cookie(), "User-Agent": "padel-slot-monitor/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        _pt_absorb(resp.headers)
-        page = resp.read().decode("utf-8", "replace")
-    keys = {rid, rid.removeprefix("local-"), urllib.parse.quote(rid, safe="")}
-    out = []
-    for f in re.findall(r"<form\b.*?</form>", page, re.S | re.I):
-        head = f[:f.find(">") + 1]
-        if "js-confirm-delete-game" not in head:
-            continue
-        m = re.search(r'action=["\']([^"\']+)', head)
-        action = htmlmod.unescape(m.group(1)) if m else ""
-        if not action or not any(k and k in action for k in keys):
-            continue
-        fields = {}
-        for tag in re.findall(r"<input\b[^>]*>", f, re.I):
-            attrs = dict((k.lower(), htmlmod.unescape(v)) for k, v in re.findall(r'(\w[\w-]*)=["\']([^"\']*)', tag))
-            if attrs.get("type", "").lower() == "hidden" and attrs.get("name"):
-                fields[attrs["name"]] = attrs.get("value", "")
-        out.append((action, fields))
-    return out
+def _pt_token(force: bool = False) -> str:
+    """Короткочасний токен (15 хв) в обмін на ваш API-ключ із секрету PTMATES_API_KEY."""
+    key = os.environ.get("PTMATES_API_KEY", "").strip()
+    if not key:
+        raise PTAuthError("немає секрету PTMATES_API_KEY")
+    if _PT_TOKEN and not force and _PT_TOKEN[1] - 60 > time.time():
+        return _PT_TOKEN[0]
+    res = _pt_raw("POST", "/auth/token", {"api_key": key}, auth=False)
+    _PT_TOKEN[:] = [res["access_token"], time.time() + int(res.get("expires_in") or 900)]
+    if str(res.get("scope")) != "write":
+        log("ptmates: ключ лише для читання - бот не зможе створювати, публікувати і видаляти ігри")
+    return _PT_TOKEN[0]
 
 
-def _pt_delete_game(rid: str) -> bool:
-    """Видаляє вашу гру PTmates так само, як кнопка «Видалити гру» у «Мої ігри». True - гри більше немає."""
-    forms = _pt_delete_forms(rid)
-    if not forms:
-        return False
-    action, fields = forms[0]
-    url = action if action.startswith("http") else PTMATES_URL + action
-    if not url.startswith(PTMATES_URL + "/"):
-        return False  # ніколи не надсилаємо форму на чужу адресу
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode("utf-8"), method="POST", headers={
-        "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": _pt_csrf(),
-        "Origin": PTMATES_URL, "Referer": f"{PTMATES_URL}/my-games",
-        "Cookie": _pt_cookie(), "User-Agent": "padel-slot-monitor/1.0"})
+def _pt(method: str, path: str, body=None, query: dict | None = None, headers: dict | None = None):
+    """Запит з токеном; якщо токен закінчився - бере новий і повторює раз."""
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            _pt_absorb(resp.headers)
-            resp.read()
-    except urllib.error.HTTPError as exc:
-        raise T4UError(f"PTmates HTTP {exc.code} POST {action}: {exc.read()[:200]!r}") from None
-    return not _pt_delete_forms(rid)  # перевіряємо: форми видалення цієї гри вже немає
+        return _pt_raw(method, path, body, query, headers=headers)
+    except PTAuthError as exc:
+        if any(s in str(exc) for s in ("invalid_api_key", "api_key_revoked", "PTMATES_API_KEY")):
+            raise
+        _pt_token(force=True)
+        return _pt_raw(method, path, body, query, headers=headers)
+
+
+def _pt_local(s) -> str:
+    """'2026-12-08T21:30:00+01:00' -> '2026-12-08T21:30' (час клубу)."""
+    return str(s or "")[:16]
+
+
+def _pt_delete(rid: str) -> None:
+    """Видаляє вашу гру (DELETE /games/{id}). Помилка -> T4UError."""
+    res = _pt("DELETE", f"/games/{urllib.parse.quote(rid, safe='')}")
+    if isinstance(res, dict) and res.get("ok") is False:
+        raise T4UError(str(res)[:200])
+
+
+def _pt_warn_delete(pm: dict, rid: str, start: str, exc: Exception) -> None:
+    log(f"ptmates/delete {rid[:12]}: {exc}")
+    warned = pm.setdefault("del_warned", {})
+    if rid not in warned:
+        warned[rid] = start[:10]
+        tg_send(f"⚠️ PTmates: не вдалося видалити скасовану гру {start.replace('T', ' ')} ({exc}). "
+                f"Видаліть вручну: Мої ігри → ⋯ → Видалити гру.")
 
 
 def _norm(s: str) -> str:
@@ -1531,17 +1484,14 @@ def _norm(s: str) -> str:
 
 
 def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
-    """1) броні Błonia -> ігри в PTmates («Blonia Sport», без клубу);
-    2) ігри з tenis4u, якими ви керуєте, -> публічні; вас у гри не додає.
+    """1) броні Błonia -> ігри в PTmates («Blonia Sport»); скасовані -> видаляє;
+    2) ігри з tenis4u і Blonia, які ви організовуєте, -> публічні; склад гравців не змінює.
     Повертає True, якщо щось змінив (тоді календар треба перечитати)."""
-    me = str(data.get("currentUserContactId") or "")
-    if not me:
-        return False
     now = datetime.now(tz)
     pm = state.setdefault("ptmates", {"hash": {}})
     changed = False
 
-    # --- Błonia: ваші броні з twojtenis (кеш на 3 год; раніше, якщо бот щойно забронював Błonia)
+    # --- Błonia: ваші броні з twojtenis (кеш на 30 хв; раніше, якщо бот щойно забронював Błonia)
     tt_src = next((s for s in cfg["sources"] if s.get("type") == "twojtenis" and s.get("enabled", True)), None)
     cache = pm.setdefault("blonia", {"ts": 0, "items": []})
     bot_new = any(x.get("src") == (tt_src or {}).get("short") and x.get("uuid") not in
@@ -1550,7 +1500,7 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
     today = now.date().isoformat()
     for k in [k for k, d in dead.items() if d < today]:
         dead.pop(k)
-    for name in ("hidden", "del_warned"):
+    for name in ("del_warned",):
         old = pm.get(name) or {}
         for k in [k for k, d in old.items() if d < today]:
             old.pop(k)
@@ -1584,8 +1534,7 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
         except T4UError as exc:
             log(f"ptmates/blonia: {exc}")
     created = pm.setdefault("created", {})  # twojtenis id -> так, гру в PTmates уже створено
-    just_made: set[str] = set()  # початки ігор Błonia, створених у цьому запуску
-    existing = {(str(r.get("starts_at"))[:16], _norm(r.get("title"))) for r in data["reservations"]}
+    existing = {(_pt_local(r.get("starts_at")), _norm(r.get("title"))) for r in data["reservations"]}
     for b in cache["items"]:
         start = f"{b['day']}T{b['start']}"
         if b["id"] in created or start in dead or datetime.fromisoformat(start).replace(tzinfo=tz) <= now:
@@ -1595,101 +1544,60 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
             continue
         dur = (int(b["end"][:2]) * 60 + int(b["end"][3:5]) or 24 * 60) - (int(b["start"][:2]) * 60 + int(b["start"][3:5]))
         try:
-            _pt("POST", "/api/games/custom", {"title": "Blonia Sport", "station_name": b["court"], "starts_at": start,
-                                              "duration_minutes": str(dur), "price": str(b.get("price") or ""),
-                                              "club_id": None})
+            price = float(b["price"]) if b.get("price") not in (None, "") else None
+        except (TypeError, ValueError):
+            price = None
+        try:
+            # Idempotency-Key: повторна спроба після збою не створить другу таку саму гру
+            _pt("POST", "/games", {"title": "Blonia Sport", "court": b["court"] or None,
+                                   "starts_at": datetime.fromisoformat(start).replace(tzinfo=tz).isoformat(),
+                                   "duration_minutes": dur, "price": price},
+                headers={"Idempotency-Key": f"blonia-{b['id']}"})
             created[b["id"]] = "created"
-            just_made.add(start)
             changed = True
             print(f"ptmates: створено гру Błonia {start} {b['court']}")
         except T4UError as exc:
-            log(f"ptmates/custom: {exc}")
-    if changed:  # перечитуємо, щоб нові ігри пройшли крок «додати вас учасником»
-        data.update(_pt("GET", "/api/calendar/bootstrap"))
+            log(f"ptmates/games: {exc}")
+    if changed:  # перечитуємо, щоб нові ігри стали публічними вже зараз
+        data["reservations"] = _pt_calendar(now)
 
-    # --- публічність і участь
-    pm.pop("had_me", None)
-    pm.pop("left", None)
+    # --- скасовані Błonia -> видалити; tenis4u і Blonia -> публічні
     for r in data["reservations"]:
         rid = str(r.get("id"))
-        if str(r.get("ends_at", ""))[:19] <= now.strftime("%Y-%m-%dT%H:%M:%S"):
+        start = _pt_local(r.get("starts_at"))
+        if _pt_local(r.get("ends_at")) <= now.strftime("%Y-%m-%dT%H:%M"):
             continue
-        print(f"ptmates: гра {str(r.get('starts_at'))[:16]} {r.get('title')}: джерело={r.get('source')} "
-              f"керую={r.get('can_manage')} статус={r.get('status')} "
-              f"видимість={data.get('privacyByReservationId', {}).get(rid)} "
-              f"я_учасник={me in (data.get('playersByReservationId', {}).get(rid) or [])}")
-        if not r.get("can_manage"):
+        print(f"ptmates: гра {start} {r.get('title')}: джерело={r.get('source')} роль={r.get('role')} "
+              f"статус={r.get('status')} видимість={r.get('privacy')}")
+        if r.get("role") != "owner":
             continue
         if any(s in str(r.get("status") or "").upper() for s in ("CANCEL", "DELETED", "REJECT")):
             continue
-        players = list(data.get("playersByReservationId", {}).get(rid) or [])
-        if "blonia" in _norm(r.get("title")) and str(r.get("starts_at"))[:16] in dead:
-            # бронь у Błonia скасовано -> видаляємо гру (кнопка «Видалити гру» у «Мої ігри»);
-            # якщо не вийде - ховаємо її і виходимо зі складу
-            hidden = pm.setdefault("hidden", {})
-            try:
-                if _pt_delete_game(rid):
-                    changed = True
-                    print(f"ptmates: гру Błonia {str(r.get('starts_at'))[:16]} видалено")
-                    continue
-                log(f"ptmates/delete {rid[:8]}: форми видалення на сторінці «Мої ігри» не знайдено")
-            except Exception as exc:  # noqa: BLE001 - не має ламати синхронізацію
-                log(f"ptmates/delete {rid[:8]}: {type(exc).__name__}: {str(exc)[:200]}")
-            warned = pm.setdefault("del_warned", {})
-            if rid not in warned:
-                warned[rid] = str(r.get("starts_at"))[:10]
-                tg_send(f"⚠️ PTmates: не вдалося видалити скасовану гру Błonia {str(r.get('starts_at'))[:16]} "
-                        f"(сховав її). Видаліть вручну: Мої ігри → ⋯ → Видалити гру.")
-            if rid in hidden:
-                continue
-            try:
-                res = _pt("POST", f"/api/reservations/{rid}/manage", {
-                    "players": [p for p in players if p != me], "is_public": False, "privacy_mode": "PERSONAL",
-                    "community_ids": [], "max_players": int(data.get("maxPlayersByReservationId", {}).get(rid) or 4),
-                    "invited_user_ids": [], "player_order": [f"pid:{p}" for p in players if p != me]})
-                if isinstance(res, dict) and res.get("ok") is False:
-                    raise T4UError(str(res.get("error") or res)[:200])
-                hidden[rid] = str(r.get("starts_at"))[:10]
+        if "blonia" in _norm(r.get("title")) and start in dead:
+            try:  # бронь у Błonia скасовано -> гру видаляємо
+                _pt_delete(rid)
                 changed = True
-                print(f"ptmates: гру Błonia {str(r.get('starts_at'))[:16]} приховано, вас прибрано зі складу")
+                print(f"ptmates: гру Błonia {start} видалено")
             except T4UError as exc:
-                log(f"ptmates/hide {rid[:8]}: {exc}")
-                try:
-                    _pt("POST", f"/my-games/owned/{rid}/remove-me")
-                    hidden[rid] = str(r.get("starts_at"))[:10]
-                    changed = True
-                except Exception as exc2:  # noqa: BLE001 - відповідь може бути не JSON
-                    log(f"ptmates/remove-me {rid[:8]}: {exc2}")
-                    tg_send(f"⚠️ PTmates: не вдалося прибрати скасовану гру Błonia {str(r.get('starts_at'))[:16]}. "
-                            f"Приберіть її вручну на ptmates.com ({exc2})")
+                _pt_warn_delete(pm, rid, start, exc)
             continue
-        privacy = str(data.get("privacyByReservationId", {}).get(rid) or "PERSONAL").upper()
-        from_t4u = str(r.get("source") or "").upper() == "API"
-        want_public = from_t4u or "blonia" in _norm(r.get("title"))  # tenis4u і Blonia Sport -> публічні
-        # склад гри бот не змінює (вас у гри не додає): лише робить ігри tenis4u і Blonia публічними
-        if privacy == "PUBLIC" or not want_public:
+        from_t4u = str(r.get("source") or "").upper() in ("TENIS4U", "API")
+        want_public = from_t4u or "blonia" in _norm(r.get("title"))
+        if not want_public or str(r.get("privacy") or "").upper() == "PUBLIC":
             continue
-        invites = data.get("invitesByReservationId", {}).get(rid) or []
-        order = list(data.get("playerOrderByReservationId", {}).get(rid) or [f"pid:{p}" for p in players])
-        new_privacy = "PUBLIC" if want_public else privacy
-        body = {
-            "players": players,
-            "is_public": new_privacy == "PUBLIC",
-            "privacy_mode": new_privacy,
-            "community_ids": [] if new_privacy != "COMMUNITY" else
-            list(data.get("reservationCommunityIdsByReservationId", {}).get(rid) or []),
-            "max_players": int(data.get("maxPlayersByReservationId", {}).get(rid) or 4),
-            "invited_user_ids": [i["user_id"] for i in invites if i.get("user_id")
-                                 and str(i.get("status") or "").upper() not in ("DECLINED", "CANCELED")],
-            "player_order": order,
-        }
-        try:
-            _pt("POST", f"/api/reservations/{rid}/manage", body)
+        try:  # налаштування замінюються цілком: беремо поточні і міняємо лише видимість
+            st = _pt("GET", f"/reservations/{urllib.parse.quote(rid, safe='')}/settings")
+            players = [p.get("player_ref") or (data.get("me_email") if p.get("is_you") else None) or p.get("name")
+                       for p in st.get("players") or []]
+            _pt("PUT", f"/reservations/{urllib.parse.quote(rid, safe='')}/settings", {
+                "players": [p for p in players if p], "max_players": st.get("max_players") or 4,
+                "privacy": "PUBLIC", "community_ids": [],
+                "invited_user_ids": st.get("invited_user_ids") or [],
+                "player_order": st.get("player_order") or []})
             changed = True
-            print(f"ptmates: {r.get('title')} {str(r.get('starts_at'))[:16]}: "
-                  f"зроблено публічною")
+            print(f"ptmates: {r.get('title')} {start}: зроблено публічною")
         except T4UError as exc:
-            log(f"ptmates/manage {rid[:8]}: {exc}")
+            log(f"ptmates/settings {rid[:12]}: {exc}")
     try:
         changed |= ptmates_orphans(data, state, cfg, tz)
     except Exception as exc:  # noqa: BLE001 - не має ламати синхронізацію
@@ -1697,91 +1605,42 @@ def ptmates_publish(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
     return changed
 
 
-def _my_games_cards() -> list[dict]:
-    """Ігри зі сторінки «Мої ігри», які можна видалити: [{rid, action, start, text, skeleton, attrs}]."""
-    import html as htmlmod
-    import re
-    req = urllib.request.Request(PTMATES_URL + "/my-games", headers={
-        "Cookie": _pt_cookie(), "User-Agent": "padel-slot-monitor/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        _pt_absorb(resp.headers)
-        page = resp.read().decode("utf-8", "replace")
-    out, prev = [], 0
-    for m in re.finditer(r"<form\b[^>]*>", page, re.I):
-        head = m.group(0)
-        if "js-confirm-delete-game" not in head:
-            continue
-        a = re.search(r'action=["\']([^"\']+)', head)
-        action = htmlmod.unescape(a.group(1)) if a else ""
-        ma = re.search(r"/my-games/owned/([^/]+)/", action)
-        card = page[max(prev, m.start() - 6000):m.start()]  # картка гри - HTML перед формою видалення
-        prev = m.end()
-        iso = (re.findall(r"data-starts?(?:-at)?=[\"'](\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", card)
-               or re.findall(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})", card))
-        near = card[-2500:]
-        if not iso:  # дата словами: «вівторок, 8 грудня» … «21:30»
-            plain = re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", card)))
-            months = {"січ": 1, "лют": 2, "берез": 3, "квіт": 4, "трав": 5, "черв": 6, "лип": 7, "серп": 8,
-                      "верес": 9, "жовт": 10, "листоп": 11, "груд": 12,
-                      "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
-                      "sep": 9, "oct": 10, "nov": 11, "dec": 12,
-                      "sty": 1, "lut": 2, "kwi": 4, "maj": 5, "cze": 6, "lip": 7, "sie": 8, "wrz": 9,
-                      "paź": 10, "paz": 10, "lis": 11, "gru": 12}
-            dm = None
-            for mm in re.finditer(r"\b(\d{1,2})\s+([^\W\d_]{3,})", plain):
-                mon = next((n for p, n in months.items() if mm.group(2).lower().startswith(p)), 0)
-                if mon:
-                    dm = (int(mm.group(1)), mon, mm.end())
-            tm = re.findall(r"\b([01]\d|2[0-3]):([0-5]\d)\b", plain[dm[2]:]) if dm else []
-            if dm and tm:
-                today = date.today()
-                y = today.year + (1 if dm[1] < today.month - 1 else 0)
-                try:
-                    iso = [(date(y, dm[1], dm[0]).isoformat(), f"{tm[0][0]}:{tm[0][1]}")]
-                except ValueError:
-                    iso = []
-        text = re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", near))).strip()
-        out.append({
-            "rid": urllib.parse.unquote(ma.group(1)) if ma else "", "action": action,
-            "start": f"{iso[-1][0]}T{iso[-1][1]}" if iso else "",
-            "text": text,
-            # для діагностики без особистих даних: лише теги/класи і data-атрибути з датами
-            "skeleton": " ".join(f"{t}.{c.replace(' ', '.')}" for t, c in
-                                 re.findall(r"<(\w+)\b[^>]*?class=[\"']([^\"']*)[\"']", near))[-600:],
-            "attrs": {k: v for k, v in re.findall(r"(data-[\w-]+)=[\"']([^\"']*)[\"']", near)
-                      if re.search(r"\d{4}-\d{2}-\d{2}|\d{2}:\d{2}", v)},
-        })
-    return out
-
-
 def ptmates_orphans(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
-    """Ваші ігри, яких уже немає в календарі PTmates (бронь у клубі скасовано), але які лишились у «Мої ігри»
-    -> видаляємо. Лише майбутні ігри наших клубів, відсутні дві синхронізації поспіль, і лише якщо клуб
-    підтверджує, що активної броні на цей день немає."""
+    """Ваші ігри, бронь яких у клубі скасовано (гра скасована або зникла з календаря PTmates), але які
+    лишились у «Мої ігри» -> видаляємо. Лише майбутні ігри наших клубів, дві синхронізації поспіль, і лише
+    якщо клуб підтверджує, що активної броні на цей день немає."""
     now = datetime.now(tz)
     pm = state.setdefault("ptmates", {"hash": {}})
-    in_cal = {str(r.get("id")) for r in data["reservations"]}
-    horizon = max((str(r.get("starts_at"))[:16] for r in data["reservations"]), default="")
-    cards = _my_games_cards()
-    orphans = [c for c in cards if c["rid"] and c["rid"] not in in_cal]
+    in_cal = {str(r.get("id")): r for r in data["reservations"]}
+    horizon = (now.date() + timedelta(days=CALENDAR_DAYS)).isoformat()
+    mine = _pt("GET", "/me/games", query={"from": now.date().isoformat()}).get("games") or []
+    orphans = []
+    for g in mine:
+        rid = str(g.get("id"))
+        status = str(g.get("status") or (in_cal.get(rid) or {}).get("status") or "").upper()
+        if g.get("role") != "host" or g.get("partner_booking"):
+            continue
+        if rid in in_cal and not any(s in status for s in ("CANCEL", "DELETED", "REJECT")):
+            continue
+        orphans.append((rid, g, status))
     seen = pm.setdefault("orphans", {})
-    for k in [k for k in seen if k not in {c["rid"] for c in orphans}]:
+    for k in [k for k in seen if k not in {o[0] for o in orphans}]:
         seen.pop(k)
     diag = []
     clubs = {"fame": "tenis4u", "padel house": "tenis4u", "blonia": "twojtenis"}
     t4u_days: set[str] | None = None
     changed = False
-    for c in orphans:
-        seen[c["rid"]] = seen.get(c["rid"], 0) + 1
-        club = next((k for k in clubs if k in _norm(c["text"])), "")
+    for rid, g, status in orphans:
+        seen[rid] = seen.get(rid, 0) + 1
+        start = _pt_local(g.get("starts_at"))
+        text = _norm(" ".join(str(x or "") for x in (g.get("title"), g.get("court"), (g.get("club") or {}).get("name"))))
+        club = next((k for k in clubs if k in text), "")
         why = ""
-        if not c["start"]:
-            why = "не знайшов дату гри в картці"
-        elif not (now.strftime("%Y-%m-%dT%H:%M") < c["start"] <= horizon):
+        if not (now.strftime("%Y-%m-%dT%H:%M") < start and start[:10] <= horizon):
             why = "гра не в майбутньому або поза періодом календаря"
         elif not club:
             why = "не наш клуб"
-        elif seen[c["rid"]] < 2:
+        elif seen[rid] < 2:
             why = "чекаю ще одну синхронізацію"
         elif clubs[club] == "tenis4u":
             if t4u_days is None:
@@ -1792,87 +1651,83 @@ def ptmates_orphans(data: dict, state: dict, cfg: dict, tz: ZoneInfo) -> bool:
                     cl = Tenis4u(src)
                     cl.login()
                     t4u_days = cl.my_days()
-            if "?" in t4u_days or c["start"][:10] in t4u_days:
+            if "?" in t4u_days or start[:10] in t4u_days:
                 why = "у tenis4u на цей день є активна бронь"
         elif clubs[club] == "twojtenis":
-            if c["start"] in {f"{i['day']}T{i['start']}" for i in (pm.get("blonia") or {}).get("items", [])}:
+            if start in {f"{i['day']}T{i['start']}" for i in (pm.get("blonia") or {}).get("items", [])}:
                 why = "у Błonia ця бронь активна"
         if not why:
-            if _pt_delete_game(c["rid"]):
+            try:
+                _pt_delete(rid)
                 changed = True
-                seen.pop(c["rid"], None)
-                print(f"ptmates: залишок скасованої гри {c['start']} ({club}) видалено")
+                seen.pop(rid, None)
+                print(f"ptmates: залишок скасованої гри {start} ({club}) видалено")
                 why = "видалено"
-            else:
+            except T4UError as exc:
                 why = "видалити не вдалося"
-                warned = pm.setdefault("del_warned", {})
-                if c["rid"] not in warned:
-                    warned[c["rid"]] = c["start"][:10] or now.date().isoformat()
-                    tg_send(f"⚠️ PTmates: не вдалося видалити скасовану гру {c['start'].replace('T', ' ')}. "
-                            f"Видаліть вручну: Мої ігри → ⋯ → Видалити гру.")
-        print(f"ptmates/orphan {c['rid'][:12]} {c['start'] or '?'} {club or '?'}: {why}")
-        diag.append({"rid": c["rid"][:12], "start": c["start"], "club": club, "why": why,
-                     "skeleton": c["skeleton"], "attrs": c["attrs"]})
+                _pt_warn_delete(pm, rid, start, exc)
+        print(f"ptmates/orphan {rid[:12]} {start or '?'} {club or '?'} {status or '-'}: {why}")
+        diag.append({"rid": rid[:12], "start": start, "club": club, "status": status, "why": why})
     try:
         (ROOT / "data" / "ptmates_diag.json").write_text(json.dumps(
-            {"ts": now.isoformat(timespec="minutes"), "cards": len(cards), "orphans": diag},
+            {"ts": now.isoformat(timespec="minutes"), "my_games": len(mine), "orphans": diag},
             ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     except OSError:
         pass
     return changed
 
 
+def _pt_calendar(now: datetime) -> list[dict]:
+    """Ваші ігри (свої, де ви гравець, і куди вас запросили) від сьогодні на CALENDAR_DAYS днів."""
+    res = _pt("GET", "/calendar", query={"from": now.date().isoformat(),
+                                         "to": (now.date() + timedelta(days=CALENDAR_DAYS)).isoformat()})
+    items = res.get("items") if isinstance(res, dict) else None
+    if not isinstance(items, list):
+        raise T4UError("PTmates: незрозуміла відповідь /calendar")
+    now_s = now.strftime("%Y-%m-%dT%H:%M")
+    return [r for r in items if isinstance(r, dict) and _pt_local(r.get("ends_at")) > now_s]
+
+
 def ptmates_sync() -> int:
     """Ігри з календаря PTmates (свої і ті, куди вас запросили) -> календар iCloud.
-    Додає/оновлює майбутні, прибирає скасовані або відхилені. Кука сесії - секрет PTMATES_COOKIE."""
+    Додає/оновлює майбутні, прибирає скасовані або відхилені. Доступ - API-ключ (секрет PTMATES_API_KEY)."""
     import hashlib
     import icloud_cal
-    cookie = os.environ.get("PTMATES_COOKIE", "").strip()
-    if not cookie or not icloud_cal.configured():
+    if not os.environ.get("PTMATES_API_KEY", "").strip() or not icloud_cal.configured():
         return 0
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
     tz = ZoneInfo(cfg["timezone"])
     state = load_state()
     pm = state.setdefault("ptmates", {"hash": {}})
-    _pt_jar_init(pm)
-    before = dict(_PT_JAR)
-    req = urllib.request.Request(f"{PTMATES_URL}/api/calendar/bootstrap", headers={
-        "Cookie": _pt_cookie(), "Accept": "application/json", "User-Agent": "padel-slot-monitor/1.0"})
+    for k in ("jar", "secret_hash", "hidden", "had_me", "left"):  # від старого входу через куку
+        pm.pop(k, None)
+    now = datetime.now(tz)
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            _pt_absorb(resp.headers)
-            raw = resp.read().decode("utf-8")
-        data = json.loads(raw)
-        if not isinstance(data.get("reservations"), list):
-            raise ValueError("немає reservations")
-    except Exception as exc:  # noqa: BLE001 - сесія закінчилась (редирект на /login) або сайт недоступний
-        log(f"ptmates: {type(exc).__name__}: {str(exc)[:150]}")
-        pm["jar"] = dict(_PT_JAR)
+        me = _pt("GET", "/me")
+        data = {"reservations": _pt_calendar(now), "me_email": me.get("email")}
+    except Exception as exc:  # noqa: BLE001 - ключ не діє або сайт недоступний
+        log(f"ptmates: {type(exc).__name__}: {str(exc)[:200]}")
+        bad_key = isinstance(exc, PTAuthError) and any(s in str(exc) for s in ("invalid_api_key", "api_key_revoked"))
         n = pm.get("fails", 0) + 1
         pm["fails"] = n
-        if n == 3 and not pm.get("warned"):
+        if (bad_key or n == 3) and not pm.get("warned"):
             pm["warned"] = True
-            tg_send("⚠️ PTmates: не вдається прочитати календар (схоже, сесія закінчилась). "
-                    "Увійдіть на ptmates.com і оновіть секрет PTMATES_COOKIE.")
+            tg_send("⚠️ PTmates: " + ("API-ключ більше не діє (прострочений або відкликаний). "
+                                      "Створіть новий на ptmates.com/web/me → API keys (доступ write) "
+                                      "і оновіть секрет PTMATES_API_KEY." if bad_key else
+                                      f"не вдається прочитати календар ({str(exc)[:120]})."))
         save_state(state)
         return 1
     pm.pop("fails", None)
     pm.pop("warned", None)
-    if _PT_JAR != before:
-        print(f"ptmates: сайт оновив cookie ({', '.join(sorted(k for k in _PT_JAR if before.get(k) != _PT_JAR[k]))})")
-    # лише майбутні ігри (сайт віддає всі одним запитом, фільтра за датою немає)
-    _now_s = datetime.now(tz).strftime("%Y-%m-%dT%H:%M:%S")
-    data["reservations"] = [r for r in data["reservations"] if str(r.get("ends_at", ""))[:19] > _now_s]
     try:
         ptmates_publish(data, state, cfg, tz)
     except Exception as exc:  # noqa: BLE001 - публікація не має ламати календар
         log(f"ptmates_publish: {type(exc).__name__}: {exc}")
-    data["reservations"] = [r for r in data["reservations"] if str(r.get("ends_at", ""))[:19] > _now_s]
     # гра Błonia в PTmates = бронь twojtenis: та сама подія в календарі (без дубліката)
 
     now = datetime.now(tz)
     cal = None
-    me = str(data.get("currentUserName") or "")
     seen: set[str] = set()
     changes: list[str] = []
     games: list[dict] = []  # ваші живі майбутні ігри: бот за ними вирішує, бронювати сам чи лише запропонувати
@@ -1880,7 +1735,7 @@ def ptmates_sync() -> int:
         try:
             start = datetime.fromisoformat(str(r["starts_at"])[:19]).replace(tzinfo=tz)
             end = datetime.fromisoformat(str(r["ends_at"])[:19]).replace(tzinfo=tz)
-        except (KeyError, ValueError):
+        except (KeyError, TypeError, ValueError):
             continue
         if end <= now:
             continue
@@ -1890,12 +1745,11 @@ def ptmates_sync() -> int:
         uid = f"{rid}@padel-monitor"
         seen.add(uid)
         status = str(r.get("status") or "").upper()
-        part = str(r.get("participation_status") or "").upper()
-        dead = any(s in status for s in ("CANCEL", "DELETED", "REJECT")) or part in ("DECLINED", "REJECTED", "LEFT", "REMOVED")
+        dead = any(s in status for s in ("CANCEL", "DELETED", "REJECT"))
         if "blonia" in _norm(r.get("title")) and f"{start:%Y-%m-%dT%H:%M}" in (pm.get("dead_blonia") or {}):
-            dead = True  # бронь у Błonia скасовано (гра в PTmates лишилась прихованою)
+            dead = True  # бронь у Błonia скасовано (гру в PTmates бот видаляє)
         club = str(r.get("title") or "Падел").strip()
-        station = str(r.get("station_name") or "").strip()
+        station = str(r.get("court") or "").strip()
         station = station[:1].upper() + station[1:]
         day = start.date().isoformat()
         label = f"{fmt_day(day)} {start:%H:%M}–{end:%H:%M} · {club}"
@@ -1906,11 +1760,12 @@ def ptmates_sync() -> int:
                 pm["hash"].pop(rid, None)
                 changes.append(f"🗑 {label}")
             continue
-        owner = str(r.get("owner_name") or "").strip()
+        own = r.get("role") == "owner"
+        owner = "" if own else str(r.get("owner_name") or "").strip()
         games.append({"day": day, "start": start.strftime("%H:%M"), "title": club,
-                      "owner": owner, "mine": not owner or owner == me})
+                      "owner": owner, "mine": own or not owner})
         note = []
-        if owner and owner != me:
+        if owner:
             note.append(f"Бронював: {owner}")
         if r.get("price"):
             note.append(f"Ціна: {r['price']} zł")
@@ -1923,7 +1778,7 @@ def ptmates_sync() -> int:
             continue
         cal = cal or icloud_cal.find_calendar()
         icloud_cal.put_event(uid, make_ics(item, src, tz, "\n".join(note)), cal)
-        changes.append(("✏️ " if rid in pm["hash"] else "➕ ") + label + (f" (бронював {owner})" if owner and owner != me else ""))
+        changes.append(("✏️ " if rid in pm["hash"] else "➕ ") + label + (f" (бронював {owner})" if owner else ""))
         pm["hash"][rid] = {"h": h, "end": end.isoformat()}
     # ігри, що зникли з PTmates до свого початку (видалені) -> прибираємо з календаря
     for rid in [k for k in pm["hash"] if f"{k}@padel-monitor" not in seen]:
@@ -1932,7 +1787,6 @@ def ptmates_sync() -> int:
             cal = cal or icloud_cal.find_calendar()
             icloud_cal.delete_event(f"{rid}@padel-monitor", cal)
             changes.append("🗑 гру прибрано з PTmates — видалено з календаря")
-    pm["jar"] = dict(_PT_JAR)  # новіші cookie від сайту -> на наступний раз
     pm["games"] = games
     save_state(state)
     for c in changes:  # без повідомлень у Telegram: лише в журнал
@@ -2180,25 +2034,28 @@ if __name__ == "__main__":
         sys.exit(sync_calendar())
     elif cmd == "ptmates-sync":  # ігри з PTmates -> календар iCloud
         sys.exit(ptmates_sync())
-    elif cmd == "ptmates-check":  # чи діє кука із секрету PTMATES_COOKIE (значення не друкуються)
-        _PT_JAR.clear()
-        _PT_JAR.update(_parse_cookie_header(os.environ.get("PTMATES_COOKIE", "")))
-        print(f"кука з секрету: назви {sorted(_PT_JAR)}")
-
-        class _NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, *a, **k):
-                return None
-        _req = urllib.request.Request(f"{PTMATES_URL}/api/calendar/bootstrap", headers={
-            "Cookie": _pt_cookie(), "Accept": "application/json", "User-Agent": "padel-slot-monitor/1.0"})
+    elif cmd == "ptmates-check":  # чи діє API-ключ PTMATES_API_KEY; лише читає, нічого не змінює
         try:
-            _resp = urllib.request.build_opener(_NoRedirect).open(_req, timeout=60)
-            _code, _hdrs = _resp.status, _resp.headers
-        except urllib.error.HTTPError as _exc:
-            _code, _hdrs = _exc.code, _exc.headers
-        print(f"bootstrap: HTTP {_code}")
-        for _sc in _hdrs.get_all("Set-Cookie") or []:  # лише назва і атрибути (термін дії), без значення
-            _name = _sc.split("=", 1)[0]
-            print(f"Set-Cookie {_name}: {';'.join(_sc.split(';')[1:]).strip()}")
+            _key = os.environ.get("PTMATES_API_KEY", "").strip()
+            if not _key:
+                raise PTAuthError("немає секрету PTMATES_API_KEY")
+            _tok = _pt_raw("POST", "/auth/token", {"api_key": _key}, auth=False)
+            _PT_TOKEN[:] = [_tok["access_token"], time.time() + int(_tok.get("expires_in") or 900)]
+            print(f"ключ OK: доступ {_tok.get('scope')}, токен на {_tok.get('expires_in')} с")
+            _pt("GET", "/me")
+            print("/me: OK")
+            _now = datetime.now(ZoneInfo("Europe/Warsaw"))
+            _games = _pt_calendar(_now)
+            print(f"/calendar: майбутніх ігор {len(_games)}; ролі "
+                  f"{sorted({str(g.get('role')) for g in _games})}; джерела {sorted({str(g.get('source')) for g in _games})}")
+            _mine = _pt("GET", "/me/games", query={"from": _now.date().isoformat()}).get("games") or []
+            print(f"/me/games: {len(_mine)}; статуси {sorted({str(g.get('status')) for g in _mine})}")
+            if _tok.get("scope") != "write":
+                print("УВАГА: ключ лише для читання - потрібен ключ з доступом write")
+                sys.exit(1)
+        except T4UError as _exc:
+            print(f"ПОМИЛКА: {_exc}")
+            sys.exit(1)
     elif cmd == "ics":  # лише файл календаря для вже існуючої броні: ics <short> "<корт>" YYYY-MM-DD HH:MM HH:MM
         _cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         _short, _court, _day, _st, _en = sys.argv[2:7]
