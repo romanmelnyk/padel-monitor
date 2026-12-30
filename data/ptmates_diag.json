@@ -1,5 +1,20 @@
 {
- "ts": "2026-12-30T08:02+01:00",
+ "ts": "2026-12-30T08:37+01:00",
  "my_games": 9,
- "orphans": []
+ "orphans": [
+  {
+   "rid": "6cfb756e-020",
+   "start": "2026-12-31T18:00",
+   "club": "padel house",
+   "status": "CANCELLED",
+   "why": "чекаю ще одну синхронізацію"
+  },
+  {
+   "rid": "a4a9b719-ca5",
+   "start": "2027-01-01T18:00",
+   "club": "padel house",
+   "status": "CANCELLED",
+   "why": "чекаю ще одну синхронізацію"
+  }
+ ]
 }
