@@ -25226,3 +25226,7 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2027-01-01T00:00:00+01:00,2027-01-30,22:30,Fame · Padel hala,opened,43110,
 2027-01-01T00:36:00+01:00,2027-01-30,18:00,Fame · Padel hala,taken,42804,36
 2027-01-01T00:36:00+01:00,2027-01-30,18:30,Fame · Padel hala,taken,42834,36
+2027-01-01T01:06:00+01:00,2027-01-10,15:00,PadelHouse · Padel 1 Noho,taken,13794,5826
+2027-01-01T01:06:00+01:00,2027-01-10,15:00,PadelHouse · Padel 2 Oshee,taken,13794,5826
+2027-01-01T01:06:00+01:00,2027-01-10,15:30,PadelHouse · Padel 1 Noho,taken,13824,5826
+2027-01-01T01:06:00+01:00,2027-01-10,15:30,PadelHouse · Padel 2 Oshee,taken,13824,5826
