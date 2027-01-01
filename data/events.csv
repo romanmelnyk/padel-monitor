@@ -25461,3 +25461,7 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2027-01-01T22:08:00+01:00,2027-01-01,22:00,PadelHouse · Padel 4 Bozza,expired,0,1800
 2027-01-01T22:08:00+01:00,2027-01-01,22:30,PadelHouse · Padel 3,taken,22,20048
 2027-01-01T22:08:00+01:00,2027-01-01,22:30,PadelHouse · Padel 4 Bozza,taken,22,1800
+2027-01-01T22:23:00+01:00,2027-01-04,17:00,Błonia · Padel 4,freed,3997,
+2027-01-01T22:23:00+01:00,2027-01-04,17:30,Błonia · Padel 4,freed,4027,
+2027-01-01T22:23:00+01:00,2027-01-04,18:00,Błonia · Padel 4,freed,4057,
+2027-01-01T22:23:00+01:00,2027-01-04,18:30,Błonia · Padel 4,freed,4087,
