@@ -25334,3 +25334,30 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2027-01-01T14:08:00+01:00,2027-01-03,15:30,PadelHouse · Padel 2 Oshee,taken,2962,2761
 2027-01-01T14:08:00+01:00,2027-01-03,16:00,PadelHouse · Padel 3,taken,2992,850
 2027-01-01T14:08:00+01:00,2027-01-03,16:30,PadelHouse · Padel 3,taken,3022,850
+2027-01-01T14:38:00+01:00,2027-01-02,14:00,PadelHouse · Padel 2 Oshee,freed,1402,
+2027-01-01T14:38:00+01:00,2027-01-02,14:30,PadelHouse · Padel 2 Oshee,freed,1432,
+2027-01-01T14:38:00+01:00,2027-01-02,15:00,PadelHouse · Padel 2 Oshee,freed,1462,
+2027-01-01T14:38:00+01:00,2027-01-02,15:30,PadelHouse · Padel 2 Oshee,freed,1492,
+2027-01-01T14:38:00+01:00,2027-01-04,15:00,PadelHouse · Padel 2 Oshee,freed,4342,
+2027-01-01T14:38:00+01:00,2027-01-04,15:30,PadelHouse · Padel 2 Oshee,freed,4372,
+2027-01-01T14:38:00+01:00,2027-01-04,16:00,PadelHouse · Padel 2 Oshee,freed,4402,
+2027-01-01T14:38:00+01:00,2027-01-04,16:30,PadelHouse · Padel 2 Oshee,freed,4432,
+2027-01-01T14:38:00+01:00,2027-01-01,20:00,PadelHouse · Padel 4 Bozza,taken,322,1350
+2027-01-01T14:38:00+01:00,2027-01-01,20:30,PadelHouse · Padel 4 Bozza,taken,352,1350
+2027-01-01T14:38:00+01:00,2027-01-01,21:00,PadelHouse · Padel 4 Bozza,taken,382,1109
+2027-01-01T14:38:00+01:00,2027-01-01,21:30,PadelHouse · Padel 4 Bozza,taken,412,1109
+2027-01-01T14:38:00+01:00,2027-01-02,14:00,PadelHouse · Padel 4 Bozza,taken,1402,271
+2027-01-01T14:38:00+01:00,2027-01-02,14:30,PadelHouse · Padel 4 Bozza,taken,1432,271
+2027-01-01T14:38:00+01:00,2027-01-02,15:00,PadelHouse · Padel 4 Bozza,taken,1462,271
+2027-01-01T14:38:00+01:00,2027-01-02,15:30,PadelHouse · Padel 4 Bozza,taken,1492,271
+2027-01-01T14:38:00+01:00,2027-01-03,12:00,Błonia · Padel 4,taken,2722,3617
+2027-01-01T14:38:00+01:00,2027-01-03,12:30,Błonia · Padel 4,taken,2752,3617
+2027-01-01T14:38:00+01:00,2027-01-03,13:00,Błonia · Padel 4,taken,2782,2746
+2027-01-01T14:38:00+01:00,2027-01-04,15:00,PadelHouse · Padel 4 Bozza,taken,4342,60
+2027-01-01T14:38:00+01:00,2027-01-04,15:30,PadelHouse · Padel 4 Bozza,taken,4372,60
+2027-01-01T14:38:00+01:00,2027-01-04,16:00,PadelHouse · Padel 1 Noho,taken,4402,30
+2027-01-01T14:38:00+01:00,2027-01-04,16:30,PadelHouse · Padel 1 Noho,taken,4432,30
+2027-01-01T14:38:00+01:00,2027-01-09,13:00,PadelHouse · Padel 2 Oshee,taken,11422,301
+2027-01-01T14:38:00+01:00,2027-01-09,13:30,PadelHouse · Padel 2 Oshee,taken,11452,301
+2027-01-01T14:38:00+01:00,2027-01-09,14:00,PadelHouse · Padel 2 Oshee,taken,11482,301
+2027-01-01T14:38:00+01:00,2027-01-09,14:30,PadelHouse · Padel 2 Oshee,taken,11512,301
