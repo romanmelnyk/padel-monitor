@@ -25471,3 +25471,11 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2027-01-01T22:38:00+01:00,2027-01-03,08:30,Fame · Padel hala,freed,2032,
 2027-01-01T22:38:00+01:00,2027-01-08,08:00,PadelHouse · Padel 4 Bozza,taken,9202,9998
 2027-01-01T22:38:00+01:00,2027-01-08,08:30,PadelHouse · Padel 4 Bozza,taken,9232,9998
+2027-01-01T23:04:00+01:00,2027-01-04,17:00,Błonia · Padel 4,taken,3956,41
+2027-01-01T23:04:00+01:00,2027-01-04,17:30,Błonia · Padel 4,taken,3986,41
+2027-01-01T23:04:00+01:00,2027-01-04,18:00,Błonia · Padel 4,taken,4016,41
+2027-01-01T23:04:00+01:00,2027-01-04,18:30,Błonia · Padel 4,taken,4046,41
+2027-01-01T23:09:00+01:00,2027-01-01,23:00,PadelHouse · Padel 3,expired,0,20109
+2027-01-01T23:09:00+01:00,2027-01-01,23:00,PadelHouse · Padel 4 Bozza,expired,0,20109
+2027-01-01T23:09:00+01:00,2027-01-01,23:30,PadelHouse · Padel 3,taken,21,20109
+2027-01-01T23:09:00+01:00,2027-01-01,23:30,PadelHouse · Padel 4 Bozza,taken,21,20109
