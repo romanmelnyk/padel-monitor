@@ -25455,3 +25455,5 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2027-01-01T20:38:00+01:00,2027-01-03,10:30,PadelHouse · Padel 3,taken,2272,1022
 2027-01-01T20:38:00+01:00,2027-01-11,08:00,PadelHouse · Padel 4 Bozza,taken,13642,5558
 2027-01-01T20:38:00+01:00,2027-01-11,08:30,PadelHouse · Padel 4 Bozza,taken,13672,5558
+2027-01-01T21:08:00+01:00,2027-01-01,21:00,PadelHouse · Padel 3,expired,0,1950
+2027-01-01T21:08:00+01:00,2027-01-01,21:30,PadelHouse · Padel 3,taken,22,1950
