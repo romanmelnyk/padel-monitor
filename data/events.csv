@@ -25303,3 +25303,7 @@ ts,slot_date,slot_time,court,event,lead_min,free_min
 2027-01-01T12:37:00+01:00,2027-01-04,07:30,Fame · Padel hala,freed,4013,
 2027-01-01T12:53:00+01:00,2027-01-03,16:00,Błonia · Padel 3,taken,3067,2641
 2027-01-01T12:53:00+01:00,2027-01-03,16:30,Błonia · Padel 3,taken,3097,2641
+2027-01-01T13:08:00+01:00,2027-01-02,22:00,PadelHouse · Padel 2 Oshee,freed,1972,
+2027-01-01T13:08:00+01:00,2027-01-02,22:30,PadelHouse · Padel 2 Oshee,freed,2002,
+2027-01-01T13:08:00+01:00,2027-01-01,13:00,PadelHouse · Padel 3,expired,0,5846
+2027-01-01T13:08:00+01:00,2027-01-01,13:30,PadelHouse · Padel 3,taken,22,5846
